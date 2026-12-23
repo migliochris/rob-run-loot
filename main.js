@@ -6,7 +6,8 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
-const datiLib = require('./lib/dati');
+const datiLib = require('./lib/dati'), WIN = require('./lib/windows');
+const ALT = 'AltSinistro';
 
 const ROOT = __dirname, PROVA = !app.isPackaged && !!process.env.RRL_PROVA;
 if (process.env.RRL_DATI) app.setPath('userData', path.resolve(process.env.RRL_DATI));
@@ -19,47 +20,60 @@ const DATI = path.join(app.getPath('userData'), 'dati'), SCATTI = path.join(DATI
 fs.mkdirSync(SCATTI, { recursive: true }); fs.mkdirSync(IMPARATE, { recursive: true });
 const CAT = datiLib.crea(DATI);
 const MAX_SCATTI = 20, ORE = 3 * 3600 * 1000;
-const BASE = { tasto: 'F8', schermo: 'auto', sopra: true, davanti: true, suono: true, doppioni: false, spente: [], regole: {}, misure: {} }; // misure: grandezza delle icone per ogni schermo («scale», delle versioni vecchie, poteva essere sbagliata)
+const BASE = { tasto: WIN.ok ? ALT : 'F8', alt: true, schermo: 'auto', sopra: true, davanti: true, suono: true, doppioni: false, spente: [], regole: {}, misure: {} }; // misure: grandezza delle icone per ogni schermo («scale», delle versioni vecchie, poteva essere sbagliata)
 
 let win = null, vassoio = null, esci = false, tastoOk = false;
 const scrivi = (f, d) => { fs.writeFileSync(`${f}.tmp`, JSON.stringify(d)); fs.renameSync(`${f}.tmp`, f); };
 const config = (() => { try { return { ...BASE, ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')) }; } catch { return { ...BASE }; } })();
+// Fino alla 1.3 il tasto di base era F8: chi non l'aveva cambiato passa ad Alt sinistro, una volta sola.
+try { if (WIN.ok && !JSON.parse(fs.readFileSync(CONFIG, 'utf8')).alt && config.tasto === 'F8') config.tasto = ALT; } catch { /* prima volta */ }
+if (!WIN.ok && config.tasto === ALT) config.tasto = 'F8';
+const nomeTasto = () => (config.tasto === ALT ? 'Alt sinistro' : config.tasto.replace('Control', 'Ctrl'));
 const manda = (c, m) => { if (win && !win.isDestroyed()) win.webContents.send(c, m); };
 
 // ---------- screenshot ----------
 const idOk = (id) => /^\d{10,16}$/.test(String(id));
 function storia() {
-  return fs.readdirSync(SCATTI).filter((f) => /^\d+\.png$/.test(f)).map((f) => f.slice(0, -4)).sort((a, b) => b - a).map((id) => {
+  return fs.readdirSync(SCATTI).filter((f) => /^\d+\.(png|jpg)$/.test(f)).map((f) => f.slice(0, -4)).sort((a, b) => b - a).map((id) => {
     let r = null; try { r = JSON.parse(fs.readFileSync(path.join(SCATTI, `${id}.json`), 'utf8')); } catch { /* non ancora letto */ }
     return { id, quando: +id, r };
   });
 }
-// Foto appena fatte: stanno in memoria (e si vedono subito), il PNG si scrive con calma dopo, quando non serve più fretta.
+// Foto appena fatte: stanno in memoria (e si vedono subito), il file si scrive con calma dopo. Quelle dello schermo sono JPG, quelle incollate PNG.
 const fresche = new Map();
-function riponi(id) { const f = fresche.get(id); if (!f) return; fresche.delete(id); try { salva(f.img.toPNG(), id); } catch { /* disco pieno: si perde solo dalla storia */ } }
-function elimina(id) { fresche.delete(id); for (const e of ['png', 'json']) fs.rmSync(path.join(SCATTI, `${id}.${e}`), { force: true }); }
-function salva(png, id = String(Date.now())) {
-  fs.writeFileSync(path.join(SCATTI, `${id}.png`), png);
+function riponi(id) { const f = fresche.get(id); if (!f) return; fresche.delete(id); try { salva(f, id, 'jpg'); } catch { /* disco pieno: si perde solo dalla storia */ } }
+function elimina(id) { fresche.delete(id); for (const e of ['png', 'jpg', 'json']) fs.rmSync(path.join(SCATTI, `${id}.${e}`), { force: true }); }
+const fileScatto = (id) => ['png', 'jpg'].map((e) => path.join(SCATTI, `${id}.${e}`)).find((f) => fs.existsSync(f));
+function salva(dati, id = String(Date.now()), tipo = 'png') {
+  fs.writeFileSync(path.join(SCATTI, `${id}.${tipo}`), dati);
   storia().slice(MAX_SCATTI).forEach((s) => elimina(s.id));
   return { id, quando: +id, r: null };
 }
 let scattando = false, display = null;
-async function scatta() {
+const schermoGioco = () => screen.getAllDisplays().find((x) => String(x.id) === config.schermo) || screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+const nera = (px) => { for (let i = 0, passo = 4 * Math.max(1, Math.floor(px.length / 4 / 6007)); i < px.length; i += passo) if (px[i] > 5 || px[i + 1] > 5 || px[i + 2] > 5) return false; return true; };
+// La via veloce (circa 30 ms). null = non va su questo PC, o il gioco è a schermo intero esclusivo: si usa quella lenta.
+function istantanea() {
+  const d = schermoGioco(), r = screen.dipToScreenRect(null, d.bounds), px = WIN.foto(r);
+  return px && !nera(px) ? { d, px, w: r.width, h: r.height } : null;
+}
+async function lenta() {
+  const d = schermoGioco(), size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
+  const fonti = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+  const f = fonti.find((x) => x.display_id === String(d.id)) || (fonti.length === 1 ? fonti[0] : null);
+  if (!f || f.thumbnail.isEmpty()) throw new Error('Windows non mi ha dato lo schermo. Riprova, oppure usa Win+Stamp e incolla qui con Ctrl+V.');
+  const px = f.thumbnail.toBitmap(), m = f.thumbnail.getSize(1);
+  if (nera(px)) throw new Error('Lo screenshot è tutto nero: metti il gioco in «finestra senza bordi» nelle impostazioni video, oppure usa Win+Stamp e incolla qui con Ctrl+V.');
+  return { d, px, w: m.width, h: m.height };
+}
+// zitto = se non c'è un inventario non si mostra e non si salva niente.
+async function scatta({ gia = null, zitto = false } = {}) {
   if (scattando) return null;
   scattando = true;
   try {
-    const tutti = screen.getAllDisplays();
-    const d = tutti.find((x) => String(x.id) === config.schermo) || screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
-    const fonti = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
-    const f = fonti.find((x) => x.display_id === String(d.id)) || (fonti.length === 1 ? fonti[0] : null);
-    if (!f || f.thumbnail.isEmpty()) throw new Error('Windows non mi ha dato lo schermo. Riprova, oppure usa Win+Stamp e incolla qui con Ctrl+V.');
-    const b = f.thumbnail.resize({ width: 32, height: 18 }).toBitmap(); let luce = 0;
-    for (let i = 0; i < b.length; i++) if (i % 4 !== 3) luce = Math.max(luce, b[i]);
-    if (luce < 6) throw new Error('Lo screenshot è tutto nero: metti il gioco in «finestra senza bordi» nelle impostazioni video, oppure usa Win+Stamp e incolla qui con Ctrl+V.');
-    const img = f.thumbnail, id = String(Date.now()), m = img.getSize(1), s = { id, quando: +id, r: null, schermo: true, w: m.width, h: m.height };
-    fresche.set(id, { img, jpg: img.toJPEG(95) }); setTimeout(riponi, 2500, id); display = d;
-    manda('scatto', s);
+    const f = gia || istantanea() || await lenta(), id = String(Date.now()), s = { id, quando: +id, r: null, schermo: true, zitto, w: f.w, h: f.h };
+    display = f.d; manda('scatto', { ...s, px: f.px }); // prima i pixel a chi legge, poi la foto da mostrare
+    fresche.set(id, nativeImage.createFromBitmap(f.px, { width: f.w, height: f.h }).toJPEG(95)); setTimeout(riponi, 2500, id);
     return s;
   } catch (e) { manda('errore', e.message); return null; } finally { scattando = false; }
 }
@@ -68,7 +82,7 @@ async function scatta() {
 // Non è trasparente, non resta sopra il gioco mentre si gioca e si chiude con lo stesso tasto, con Esc o cambiando finestra.
 // La prossima finestra si prepara prima, nascosta e vuota: così al tasto compare subito.
 let foglio = null, scorta = null, torna = false;
-function chiudiSopra() { const f = foglio; foglio = null; if (f && !f.esito) manda('ferma'); if (f && !f.isDestroyed()) f.destroy(); if (f) setTimeout(preparaSopra, 50); if (torna) { torna = false; win?.showInactive(); } }
+function chiudiSopra() { const f = foglio; foglio = null; if (f) manda('ferma'); if (f && !f.isDestroyed()) f.destroy(); if (f) setTimeout(preparaSopra, 50); if (torna) { torna = false; win?.showInactive(); } }
 function preparaSopra() {
   if (esci || !config.sopra || (scorta && !scorta.isDestroyed())) return;
   const f = scorta = new BrowserWindow({ ...screen.getPrimaryDisplay().bounds, frame: false, show: false, resizable: false, thickFrame: false, backgroundColor: '#000000', title: 'Rob Run Loot', icon: path.join(ROOT, 'assets', 'icon.png'), webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
@@ -79,16 +93,27 @@ function preparaSopra() {
   f.carica = f.loadURL('loot://app/src/schermo.html').catch(() => {});
 }
 function apriSopra(s) {
-  preparaSopra(); const f = foglio = scorta; scorta = null; f.scatto = s.id; f.setBounds(display.bounds);
-  f.carica.then(() => { if (foglio === f) f.webContents.send('foto', { id: s.id, tasto: config.tasto.replace('Control', 'Ctrl') }); });
+  preparaSopra(); const f = foglio = scorta; scorta = null; f.scatto = s.id; f.zitta = s.zitto; f.setBounds(display.bounds);
+  f.carica.then(() => { if (foglio === f) f.webContents.send('foto', { id: s.id, tasto: nomeTasto() }); });
 }
-ipcMain.on('sopraPronta', (e) => { const f = foglio; if (!f || e.sender !== f.webContents) return; f.pronta = true; f.setBounds(display.bounds); f.setFullScreen(true); if (PROVA) { f.setOpacity(0); f.setIgnoreMouseEvents(true); f.showInactive(); } else { f.show(); f.focus(); } if (f.esito) f.webContents.send('sopra', f.esito); });
-ipcMain.on('sopra', (_e, d) => { if (!foglio || d?.id !== foglio.scatto) return; foglio.esito = d; if (foglio.pronta) foglio.webContents.send('sopra', d); });
+// Con Alt la finestra compare solo se ha trovato un inventario: un Alt premuto per sbaglio in partita non deve coprire il gioco.
+function scopri(f) {
+  if (!f.pronta || f.isVisible() || (f.zitta && !f.esito)) return;
+  f.setBounds(display.bounds); f.setFullScreen(true);
+  if (PROVA) { f.setOpacity(0); f.setIgnoreMouseEvents(true); f.showInactive(); } else { f.show(); f.focus(); }
+}
+ipcMain.on('sopraPronta', (e, id) => { const f = foglio; if (!f || e.sender !== f.webContents || id !== f.scatto) return; f.pronta = true; if (f.esito) f.webContents.send('sopra', f.esito); scopri(f); });
+ipcMain.on('sopra', (_e, d) => {
+  const f = foglio; if (!f || d?.id !== f.scatto) return;
+  if (d.vuoto) { foglio = null; Object.assign(f, { esito: null, scatto: null, pronta: false }); if (scorta && !scorta.isDestroyed()) f.destroy(); else scorta = f; return; } // niente inventario: la finestra resta nascosta, buona per la prossima volta
+  f.esito = d; if (f.pronta) f.webContents.send('sopra', d); scopri(f);
+});
+ipcMain.on('trovato', () => { if (config.davanti) mostra(); else if (win && !win.isVisible()) win.showInactive(); }); // Alt con i riquadri sullo schermo spenti
 ipcMain.on('chiudiSopra', chiudiSopra);
 
 // Il tasto è un interruttore: mostra, togli, mostra, togli. Ogni volta che mostra rilegge lo schermo di quel momento.
 let inArrivo = false, ripensato = false;
-async function daTasto() {
+async function daTasto({ gia = null, zitto = false } = {}) {
   if (foglio) return chiudiSopra();
   if (inArrivo) { ripensato = true; return; } // premuto di nuovo prima che la foto compaia: si lascia perdere
   inArrivo = true; ripensato = false;
@@ -96,15 +121,20 @@ async function daTasto() {
     // Se l'app è in primo piano si toglie un attimo: si vuole fotografare il gioco, non lei.
     const mia = win?.isFocused();
     if (mia) { win.hide(); await new Promise((r) => setTimeout(r, 350)); }
-    const s = await scatta();
+    const s = await scatta({ gia, zitto });
     if (ripensato) { if (mia) win.showInactive(); return; }
     if (s && config.sopra) { torna = mia; apriSopra(s); return; }
+    if (s && zitto) return; // decide l'app, a lettura finita
     if (config.davanti || !s) mostra(); else if (win && !win.isVisible()) win.showInactive();
   } finally { inArrivo = false; }
 }
+// Alt sinistro si guarda solo quando davanti c'è il gioco (dal titolo della finestra) o la nostra foto. La foto si scatta appena si preme, si usa quando si lascia.
+const nelGioco = () => /^rob ?run$/i.test(WIN.titolo().trim());
+const alt = require('./lib/alt')({ giu: WIN.giu, vale: () => !!foglio || nelGioco(), inizio: () => (foglio || inArrivo ? null : istantanea()), tocco: (gia) => daTasto({ gia, zitto: true }) });
 function registra(t) {
-  globalShortcut.unregisterAll();
-  try { tastoOk = globalShortcut.register(t, daTasto); } catch { tastoOk = false; }
+  globalShortcut.unregisterAll(); alt.ferma();
+  if (t === ALT) return (tastoOk = WIN.ok && alt.avvia());
+  try { tastoOk = globalShortcut.register(t, () => daTasto()); } catch { tastoOk = false; }
   return tastoOk;
 }
 
@@ -172,7 +202,6 @@ ipcMain.handle('config', (_e, d) => {
   for (const k of Object.keys(BASE)) if (k in d && k !== 'tasto') config[k] = d[k];
   scrivi(CONFIG, config); if ('sopra' in d) { if (d.sopra) preparaSopra(); else if (scorta && !scorta.isDestroyed()) scorta.destroy(); } return config;
 });
-ipcMain.handle('pixel', (_e, id) => fresche.get(id)?.img.toBitmap() || null); // BGRA, senza passare dal file
 ipcMain.handle('tasto', (_e, t) => {
   const prima = config.tasto;
   if (registra(t)) { config.tasto = t; scrivi(CONFIG, config); aggiornaVassoio(); return { ok: true, tasto: t }; }
@@ -189,7 +218,7 @@ ipcMain.handle('apriFile', async () => {
   if (r.canceled) return null;
   const p = immagine(fs.readFileSync(r.filePaths[0])); return p ? salva(p) : null;
 });
-ipcMain.handle('salvaRisultato', (_e, id, r) => { if (idOk(id) && (fresche.has(id) || fs.existsSync(path.join(SCATTI, `${id}.png`)))) scrivi(path.join(SCATTI, `${id}.json`), r); });
+ipcMain.handle('salvaRisultato', (_e, id, r) => { if (idOk(id) && (fresche.has(id) || fileScatto(id))) scrivi(path.join(SCATTI, `${id}.json`), r); });
 ipcMain.handle('eliminaScatto', (_e, id) => { if (idOk(id)) elimina(id); });
 ipcMain.handle('aggiorna', () => { aggiorna(); });
 ipcMain.on('finestra', (_e, c) => { if (!win) return; if (c === 'min') win.minimize(); else if (c === 'max') (win.isMaximized() ? win.unmaximize() : win.maximize()); else win.close(); });
@@ -210,9 +239,9 @@ function crea() {
   win.on('close', (e) => { if (!esci && vassoio) { e.preventDefault(); win.hide(); } });
 }
 function aggiornaVassoio() {
-  vassoio?.setToolTip(`Rob Run Loot · ${config.tasto} per lo screenshot`);
+  vassoio?.setToolTip(`Rob Run Loot · ${nomeTasto()} per i riquadri`);
   vassoio?.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Apri Rob Run Loot', click: mostra }, { label: `Fai lo screenshot (${config.tasto})`, click: () => setTimeout(daTasto, 400) },
+    { label: 'Apri Rob Run Loot', click: mostra }, { label: `Fai lo screenshot (${nomeTasto()})`, click: () => setTimeout(() => daTasto(), 400) },
     ...(VER.stato === 'pronto' ? [{ label: `Aggiorna alla ${VER.nuova}`, click: installa }] : []),
     { type: 'separator' }, { label: 'Esci', click: () => { esci = true; app.quit(); } },
   ]));
@@ -229,17 +258,17 @@ app.whenReady().then(() => {
   protocol.handle('loot', (req) => {
     const p = decodeURIComponent(new URL(req.url).pathname);
     const [radice, resto] = p.startsWith('/icone/') ? [CAT.ICONE, p.slice(7)] : p.startsWith('/imparate/') ? [IMPARATE, p.slice(10)] : p.startsWith('/scatti/') ? [SCATTI, p.slice(8)] : [ROOT, p.slice(1)];
-    const viva = radice === SCATTI && fresche.get(resto.replace(/\.png$/, '')); if (viva) return new Response(viva.jpg, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } });
-    const f = path.resolve(radice, resto);
+    const viva = radice === SCATTI && fresche.get(resto.replace(/\.png$/, '')); if (viva) return new Response(viva, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } });
+    let f = path.resolve(radice, resto); if (radice === SCATTI && /^\d+\.png$/.test(resto)) f = fileScatto(resto.slice(0, -4)) || f;
     if (!f.startsWith(path.resolve(radice) + path.sep) || (radice === ROOT && !/^(src|assets|fonts|prove)[\\/]/.test(path.relative(ROOT, f)))) return new Response('', { status: 403 });
     return net.fetch(pathToFileURL(f).toString()).catch(() => new Response('', { status: 404 }));
   });
   crea();
   win.webContents.on('did-finish-load', gentile); win.webContents.once('did-finish-load', preparaSopra);
-  if (PROVA) { require('./prove/avvia')({ win, app, CAT, aggiorna, registra, scatta, storia, elimina, daTasto, chiudiSopra, foglio: () => foglio }); return; }
+  if (PROVA) { require('./prove/avvia')({ win, app, CAT, aggiorna, registra, scatta, storia, elimina, daTasto, chiudiSopra, istantanea, lenta, foglio: () => foglio }); return; }
   vassoio = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 32, height: 32, quality: 'best' }));
   vassoio.on('click', mostra); aggiornaVassoio();
-  registra(config.tasto); aggiornamenti();
+  registra(config.tasto); scrivi(CONFIG, config); aggiornamenti();
   win.webContents.once('did-finish-load', () => aggiorna());
   setInterval(aggiorna, ORE);
 });

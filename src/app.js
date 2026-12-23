@@ -172,28 +172,43 @@ async function apri(s) {
   s.w = im.naturalWidth; s.h = im.naturalHeight; disegna(); inquadra(true);
   if (subito) await subito; else if (!s.r) await leggi(s, im);
 }
+const freschi = new Map(); // pixel della foto appena fatta, arrivati dal programma principale (BGRA)
 async function pixel(s, im) {
-  const b = im ? null : await api.pixel(s.id);
-  if (b && b.length === s.w * s.h * 4) { const d = new Uint8ClampedArray(b.length), da = new Uint32Array(b.buffer, b.byteOffset, b.length / 4), a = new Uint32Array(d.buffer); for (let i = 0; i < da.length; i++) { const v = da[i]; a[i] = 0xff000000 | (v & 0xff00) | ((v & 0xff) << 16) | ((v >>> 16) & 0xff); } return { data: d, width: s.w, height: s.h }; }
+  const b = freschi.get(s.id); freschi.delete(s.id);
+  if (b && b.length === s.w * s.h * 4) { const m = Scanner.memoria(b.length), da = new Uint32Array(b.buffer, b.byteOffset, b.length / 4), a = new Uint32Array(m); for (let i = 0; i < da.length; i++) { const v = da[i]; a[i] = 0xff000000 | (v & 0xff00) | ((v & 0xff) << 16) | ((v >>> 16) & 0xff); } return { data: new Uint8Array(m), rgba: m, width: s.w, height: s.h }; }
   if (!im) { im = new Image(); im.src = `/scatti/${s.id}.png`; await im.decode(); }
   const cv = new OffscreenCanvas(s.w, s.h), c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0); return c.getImageData(0, 0, s.w, s.h);
 }
-let coda = Promise.resolve();
+let coda = Promise.resolve(), ultima = null; // ultima = la foto dello schermo più recente
 const leggi = (s, im) => (coda = coda.then(async () => {
-  if (s.schermo && aperto !== s) return; // nel frattempo ne è arrivato uno più nuovo
+  if (s.schermo && ultima !== s && aperto !== s) { freschi.delete(s.id); return; } // nel frattempo ne è arrivata una più nuova
   if (s.r || !pronto) { if (!pronto) { sulloSchermo(s, 'Sto ancora scaricando le icone, riprova tra poco'); avviso('Sto ancora scaricando le icone: leggo lo screenshot appena finisco.'); } return; }
   const avanza = (p, t) => { if (aperto === s) { $('#lav-barra').style.width = `${Math.round(p * 100)}%`; $('#lav-testo').textContent = t; } };
   avanza(.1, 'Cerco gli oggetti…');
+  const tieni = (r) => { s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala, lettore: LETTORE }; };
   try {
-    const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(await pixel(s, im), S.config.misure[chiave] || null, avanza, !s.schermo || !!S.rimisura); S.rimisura = false;
-    s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala, lettore: LETTORE }; sulloSchermo(s); api.salvaRisultato(s.id, s.r);
-    if (r.misurata) await salva({ misure: { ...S.config.misure, [chiave]: r.scala } });
-    if (aperto === s) { disegna(); inquadra(); if (S.config.suono) suona(); }
+    const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(await pixel(s, im), S.config.misure[chiave] || null, avanza, !s.schermo || !!S.rimisura, (p) => { tieni(p); sulloSchermo(s); }); S.rimisura = false;
+    if (!s.r?.mano) { tieni(r); if (!r.uguale && !(s.zitto && !r.trovati.some((t) => t.id))) sulloSchermo(s); }
+    if (r.misurata && Math.abs((S.config.misure[chiave] || 0) / r.scala - 1) > .002) await salva({ misure: { ...S.config.misure, [chiave]: r.scala } });
+    if (aperto === s) { disegna(); inquadra(); } if (S.config.suono && s.r.trovati.some((t) => t.id)) suona();
   } catch (e) {
-    if (e.message === 'fermato') { if (aperto === s) { aperto = null; document.body.classList.remove('scansiona'); disegna(); } return; } // tolto dallo schermo prima della fine: resta nella storia, si rilegge aprendolo
-    sulloSchermo(s, 'Non sono riuscito a leggere lo schermo'); avviso(`Non riesco a leggere lo screenshot: ${e.message}`, true); }
+    if (e.message === 'fermato') { if (!s.r && aperto === s) { aperto = null; document.body.classList.remove('scansiona'); disegna(); } if (aperto === s) { disegna(); inquadra(); } } // tolto dallo schermo prima della fine: si tiene quello che si è già letto
+    else { sulloSchermo(s, 'Non sono riuscito a leggere lo schermo'); avviso(`Non riesco a leggere lo screenshot: ${e.message}`, true); }
+  }
+  if (s.r && !(s.zitto && !s.r.trovati.some((t) => t.id))) api.salvaRisultato(s.id, s.r);
   if (aperto === s) { $('#lavoro').hidden = true; document.body.classList.remove('scansiona'); }
 }));
+// Foto dello schermo appena fatta. Con Alt (zitto) l'app si muove solo se nella foto c'era davvero un inventario.
+async function arriva({ px, ...s }) {
+  ultima = s; freschi.clear(); freschi.set(s.id, px);
+  if (!s.zitto) return apri(s);
+  await leggi(s);
+  if (!s.r || !s.r.trovati.some((t) => t.id)) { if (pronto) api.sopra({ id: s.id, vuoto: true }); api.eliminaScatto(s.id); return; }
+  if (!S.config.sopra && ultima === s) api.trovato();
+  // Uguale alla foto di prima (mostra, togli, mostra): nella storia ne basta una.
+  const p = S.storia[0], f = (r) => r.trovati.map((t) => `${t.id}${Math.round(t.x / 8)},${Math.round(t.y / 8)}`).sort().join(); if (p?.schermo && p.r && !p.r.mano && f(p.r) === f(s.r)) { S.storia.shift(); api.eliminaScatto(p.id); }
+  if (ultima === s) apri(s); else S.storia.unshift(s);
+}
 function suona() {
   const a = suona.a ||= new AudioContext(), t = a.currentTime;
   for (const [f, d] of [[660, 0], [990, .09]]) { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(.06, t + d + .01); g.gain.exponentialRampToValueAtTime(.0001, t + d + .22); o.connect(g).connect(a.destination); o.start(t + d); o.stop(t + d + .25); }
@@ -246,7 +261,7 @@ function disegnaCollection() {
 function disegnaImpostazioni() {
   const riga = (t, p, c) => { const r = el('div', 'imp'), d = el('div'); d.append(el('b', '', t), el('p', '', p)); r.append(d, c); return r; };
   const si = (k, t, p) => riga(t, p, interruttore(S.config[k], t, async () => { await salva({ [k]: !S.config[k] }); disegnaImpostazioni(); disegna(); }));
-  const tasto = el('button', 'btn', S.config.tasto); tasto.onclick = () => ascolta(tasto);
+  const tasto = el('button', 'btn', nomeDi(S.config.tasto)); tasto.onclick = () => ascolta(tasto);
   const sel = el('select'); sel.setAttribute('aria-label', 'Schermo del gioco'); for (const [v, t] of [['auto', 'Automatico (dov\'è il mouse)'], ...S.schermi.map((d) => [d.id, `${d.nome} · ${d.dim}`])]) { const o = el('option', '', t); o.value = v; sel.append(o); }
   sel.value = S.config.schermo; if (!sel.value) sel.value = 'auto'; sel.onchange = () => salva({ schermo: sel.value });
   const agg = el('button', 'btn', 'Aggiorna i dati'); agg.onclick = () => api.aggiorna();
@@ -254,7 +269,7 @@ function disegnaImpostazioni() {
   const tara = el('button', 'btn', 'Rifai la misura'); tara.onclick = async () => { await salva({ misure: {} }); S.rimisura = true; avviso('Fatto: al prossimo screenshot misuro di nuovo la grandezza delle icone.'); };
   $('#imp').replaceChildren(
     riga(`Versione ${v.versione}`, testoVersione(), ver),
-    riga('Tasto per lo screenshot', S.tastoOk ? 'Funziona anche mentre sei nel gioco.' : 'Questo tasto lo sta già usando un altro programma: scegline un altro.', tasto),
+    riga('Tasto per lo screenshot', S.config.tasto === ALT ? 'Un tocco mostra i riquadri, un altro li toglie. Funziona solo dentro il gioco e con l\'inventario aperto.' : S.tastoOk ? 'Funziona anche mentre sei nel gioco.' : 'Questo tasto lo sta già usando un altro programma: scegline un altro.', tasto),
     riga('Schermo del gioco', 'Quale schermo fotografare.', sel),
     si('sopra', 'Riquadri direttamente sullo schermo', 'Premi il tasto e i riquadri compaiono sullo schermo, lo ripremi e spariscono. Ogni volta rileggo quello che hai davanti.'),
     ...(S.config.sopra ? [] : [si('davanti', 'Mostra subito il risultato', 'Dopo lo screenshot questa finestra passa davanti al gioco. Se hai due schermi puoi spegnerlo e tenerla sull\'altro.')]),
@@ -268,22 +283,25 @@ function disegnaImpostazioni() {
 const quando = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'adesso' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.round(m / 60)} ore fa` : new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }); };
 function ascolta(b) {
   b.classList.add('ascolta'); b.textContent = 'Premi un tasto…';
-  const fine = () => { removeEventListener('keydown', su, true); removeEventListener('mousedown', via, true); disegnaImpostazioni(); };
+  let solo = false; // Alt sinistro premuto e lasciato da solo
+  const fine = () => { removeEventListener('keydown', su, true); removeEventListener('keyup', giu, true); removeEventListener('mousedown', via, true); disegnaImpostazioni(); };
   const via = (e) => { if (e.target !== b) fine(); };
+  const scegli = async (t) => { const r = await api.tasto(t); S.config.tasto = r.tasto; S.tastoOk = r.ok || S.tastoOk; avviso(r.ok ? `Da ora il tasto è ${nomeDi(r.tasto)}` : 'Questo tasto non è disponibile: resta quello di prima.', !r.ok); nomiTasto(); fine(); };
+  const giu = (e) => { if (e.code === 'AltLeft' && solo) { e.preventDefault(); scegli(ALT); } };
   const su = async (e) => {
-    e.preventDefault(); e.stopPropagation();
+    e.preventDefault(); e.stopPropagation(); solo = e.code === 'AltLeft' && !e.ctrlKey && !e.shiftKey;
     if (e.key === 'Escape') return fine();
     if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return;
     const mod = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean), c = e.code;
     const t = /^F\d+$/.test(c) ? c : /^Key[A-Z]$/.test(c) ? c.slice(3) : /^Digit\d$/.test(c) ? c.slice(5) : /^Numpad\d$/.test(c) ? `num${c.slice(6)}` : { Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Pause: null }[c];
     if (!t) { avviso('Questo tasto non si può usare: prova un F, oppure Ctrl o Alt con una lettera.', true); return; }
     if (!mod.length && /^[A-Z\d]$/.test(t)) { avviso('Una lettera da sola non funzionerebbe più nel gioco: aggiungi Ctrl o Alt.', true); return; }
-    const r = await api.tasto([...mod, t].join('+')); S.config.tasto = r.tasto; S.tastoOk = r.ok || S.tastoOk;
-    avviso(r.ok ? `Da ora lo screenshot si fa con ${r.tasto}` : 'Tasto già usato da un altro programma: resta quello di prima.', !r.ok); nomiTasto(); fine();
+    await scegli([...mod, t].join('+'));
   };
-  addEventListener('keydown', su, true); addEventListener('mousedown', via, true);
+  addEventListener('keydown', su, true); addEventListener('keyup', giu, true); addEventListener('mousedown', via, true);
 }
-const nomiTasto = () => document.querySelectorAll('.tasto-nome').forEach((k) => { k.textContent = S.config.tasto.replace('Control', 'Ctrl'); });
+const nomiTasto = () => document.querySelectorAll('.tasto-nome').forEach((k) => { k.textContent = nomeDi(S.config.tasto); });
+const ALT = 'AltSinistro', nomeDi = (t) => (t === ALT ? 'Alt sinistro' : t.replace('Control', 'Ctrl'));
 
 // ---------- pagine, aggiornamento, comandi ----------
 function vai(p) {
@@ -326,7 +344,7 @@ addEventListener('paste', (e) => { const f = [...e.clipboardData.files].find((x)
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('trascina'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('trascina'); });
 addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('trascina'); const f = e.dataTransfer.files[0]; if (f) immagine(f); });
-api.suScatto((s) => apri(s)); api.suFerma(() => Scanner.ferma());
+api.suScatto(arriva); api.suFerma(() => Scanner.ferma());
 api.suErrore((t) => avviso(t, true));
 api.suAvanza(({ t }) => { S.agg.inCorso = true; statoDati(t); });
 api.suCatalogo(async (m) => {

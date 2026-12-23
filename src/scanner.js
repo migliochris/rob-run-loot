@@ -292,15 +292,45 @@
   // ---------- lettura veloce ----------
   // Trova la griglia e legge solo le caselle piene (veloce.js). null = qui non ci riesco, serve la lettura completa.
   const cercate = new Map();
-  async function veloce({ data, width: W, height: H }, nota, avanza, ampia) {
-    const t0 = performance.now(), rgba = memoria(data.length); new Uint8Array(rgba).set(data);
-    await Promise.all(squadra.map((w) => w.fai('foto', { rgba, W, H }))); controlla();
+  // Quello che si sapeva dall'ultima lettura di uno schermo grande così: dove stanno i pannelli e cosa c'è nelle caselle.
+  const ricordi = new Map(), pausa = (n) => new Promise((r) => setTimeout(r, n));
+  const firma = (r) => r.trovati.map((t) => `${t.id}@${(t.cella || [t.x, t.y]).map((n) => Math.round(n / 6)).join()}`).sort().join('|');
+  // I pannelli tornano sempre nelle stesse colonne (la borsa sta attaccata a destra, il contenitore 6,67 caselle più a sinistra): basta riagganciarli.
+  async function riprendi(W, H, nota, esegui, contorno) {
+    const m = ricordi.get(`${W}x${H}`), P = m?.pannelli[0]?.P || (nota && nota * CELLA); if (!P) return null;
+    const borse = [...(m?.pannelli || []).filter((p) => p.col === 6), { P, x0: W - 10.6 * P, y0: H / 2 - 4.5 * P, righe: 9, col: 6 }, { P, x0: W - 12.44 * P, y0: H / 2 - 4.5 * P, righe: 9, col: 6 }], cand = [];
+    for (const b of borse) for (const d of [0, -6.67]) { const p = { ...b, x0: b.x0 + d * P }; if (p.x0 > 0 && p.x0 + 6 * P < W && !cand.some((q) => Math.abs(q.x0 - p.x0) < P * .3)) cand.push(p); }
+    const trovati = (await Promise.all(cand.slice(0, 6).map((p, i) => squadra[i % QUANTI].fai('aggancia', { p })))).filter((p) => p && p.col >= 2 && p.col * p.righe >= 4).sort((a, b) => b.col * b.righe * b.sx * b.sy - a.col * a.righe * a.sx * a.sy), ps = []; controlla();
+    for (const p of trovati) if (!ps.some((q) => p.x0 < q.x0 + q.col * q.P - P * .4 && p.x0 + p.col * p.P > q.x0 + P * .4)) ps.push(p);
+    if (!ps.length) return null;
+    const q = await squadra[0].fai('zoneDi', { ps }); controlla(); if (!q.zone.length) return null;
+    const tutte = q.zone; q.sicuri = [];
+    if (m) { // caselle uguali a prima: si controlla solo che l'oggetto ci sia ancora. Tutte le altre si leggono da zero.
+      const noti = tutte.map((z) => Veloce.ricorda(z, m.trovati)), visti = new Map((await esegui('memoria', noti.flatMap((l, n) => (l || []).map((z) => ({ ...z, n }))))).map((e) => [`${e.z.n}:${Math.round(e.z.x)},${Math.round(e.z.y)}`, e.ok]));
+      q.zone = tutte.filter((z, n) => { const v = (noti[n] || []).map((z) => visti.get(`${n}:${Math.round(z.x)},${Math.round(z.y)}`)); if (!v.length || v.some((o) => !o)) return true; q.sicuri.push(...v.flat()); return false; });
+    }
+    const r = await Veloce.tutto(q, esegui, contorno), g = Veloce.giudizio(r, tutte);
+    return r.some((v) => v.id) && g.n > 0 ? { r, P: ps[0].P, ps } : null;
+  }
+  async function veloce({ data, width: W, height: H, rgba: gia }, nota, avanza, ampia, anticipo) {
+    const t0 = performance.now(), rgba = gia || memoria(data.length); if (!gia) new Uint8Array(rgba).set(data);
+    for (const w of squadra) w.fai('foto', { rgba, W, H }); // i messaggi arrivano in ordine: non serve aspettare
     const esegui = async (nome, lista) => { const parti = squadra.map(() => []); lista.forEach((e, i) => parti[i % QUANTI].push(e)); const r = (await Promise.all(squadra.map((w, i) => (parti[i].length ? w.fai('caselle', { nome, lista: parti[i] }) : [])))).flat(); controlla(); return r; };
     const prova = async (q) => (q.zone.length ? Veloce.tutto(q, esegui, (z) => Veloce.contorno(data, W, H, z)) : []);
+    const esito = (lista, passo, sicuro) => {
+      const uguali = (v) => lista.filter((c) => c.id === v.id && c.s >= CERTO).length;
+      return {
+        w: W, h: H, scala: passo / CELLA, misurata: sicuro && lista.filter((v) => v.id).length >= 3, ms: Math.round(performance.now() - t0), veloce: true,
+        trovati: lista.map((v) => ({ id: v.id && v.id.split('~')[0], x: v.x, y: v.y, w: v.w, h: v.h, s: +v.s.toFixed(3), certo: !!v.id && (v.s >= CERTO || (v.s >= .74 && uguali(v) >= 2)), cella: v.cella })).sort((a, b) => a.y - b.y || a.x - b.x),
+      };
+    };
+    // Prima si prova a memoria e si mostra subito; poi, con calma, si rilegge tutto da zero e se qualcosa non torna si corregge.
+    let subito = null;
+    if (!ampia && anticipo) { const a = await riprendi(W, H, nota, esegui, (z) => Veloce.contorno(data, W, H, z)); if (a) { subito = esito(a.r, a.P, false); anticipo(subito); await pausa(120); controlla(); } }
     // Il gioco misura le caselle un po' sulla larghezza e un po' sull'altezza (70/30, visto a 16:9 e 4:3); le altre sono riserve.
     // Un'immagine non larga può essere uno schermo 4:3 ma anche un ritaglio, che viene da uno schermo qualunque.
     const intero = !ampia || W / H > 1.5, alte = [(W * 9 / 16) ** .7 * H ** .3, H, W * 9 / 16, ...(intero ? [] : [1440, 1080, 2160])], passi = [...new Set([...(nota ? [nota] : []), ...alte.map((h) => SCALA_1440 * h / 1440)].map((s) => +(s * CELLA).toFixed(1)))];
-    let trovati = [], P = 0, meglio = 0;
+    let trovati = [], pannelli = [], P = 0, meglio = 0;
     // Tra più grandezze vince quella che riconosce di più. Ritorna true se il risultato è sicuro.
     // Le immagini incollate possono essere compresse: ogni misura si prova anche cercando righe più deboli.
     const provaPassi = async (lista) => {
@@ -308,7 +338,7 @@
       const q = (await Promise.all(giri.map((d, i) => squadra[i % QUANTI].fai('zone', d)))).filter((z) => z.zone.length).sort((a, b) => b.forza - a.forza); controlla(); let sicura = false;
       for (const z of q.slice(0, 8)) {
         Veloce.molle(z.molle); let r; try { r = await prova(z); } finally { Veloce.molle(false); }
-        const g = Veloce.giudizio(r, z.zone); if (g.n > meglio) { meglio = g.n; trovati = r; P = z.pannelli[0].P; sicura = g.sicura; } if (g.sicura && !ampia) break;
+        const g = Veloce.giudizio(r, z.zone); if (g.n > meglio) { meglio = g.n; trovati = r; pannelli = z.pannelli; P = z.pannelli[0].P; sicura = g.sicura; } if (g.sicura && !ampia) break;
       }
       return sicura;
     };
@@ -322,18 +352,16 @@
     }
     const ok = meglio > 0;
     if (!ok && ampia) return null;
-    const uguali = (v) => trovati.filter((c) => c.id === v.id && c.s >= CERTO).length;
-    return {
-      w: W, h: H, scala: ok ? P / CELLA : nota || SCALA_1440 * H / 1440, misurata: ok && trovati.filter((v) => v.id).length >= 3, ms: Math.round(performance.now() - t0), veloce: true,
-      trovati: trovati.map((v) => ({ id: v.id && v.id.split('~')[0], x: v.x, y: v.y, w: v.w, h: v.h, s: +v.s.toFixed(3), certo: !!v.id && (v.s >= CERTO || (v.s >= .74 && uguali(v) >= 2)), cella: v.cella })).sort((a, b) => a.y - b.y || a.x - b.x),
-    };
+    if (ok && !ampia) ricordi.set(`${W}x${H}`, { pannelli, trovati: trovati.filter((v) => v.id) });
+    const fine = esito(trovati, ok ? P : (nota || SCALA_1440 * H / 1440) * CELLA, ok); if (subito) { fine.uguale = firma(fine) === firma(subito); fine.intero = fine.ms; fine.ms = subito.ms; }
+    return fine;
   }
 
   // ampia: prova tutte le grandezze possibili (immagini importate); per lo schermo intero la grandezza si sa già.
   // immagine: ImageData. nota: scala già conosciuta per questa risoluzione (o null).
-  async function scansiona(immagine, nota, avanza, ampia = true) {
+  async function scansiona(immagine, nota, avanza, ampia = true, anticipo = null) {
     await pronto; fermato = false;
-    const svelta = await veloce(immagine, nota, avanza, ampia); if (svelta) return svelta;
+    const svelta = await veloce(immagine, nota, avanza, ampia, anticipo); if (svelta) return svelta;
     const t0 = performance.now(), { width: W, height: H } = immagine;
     const s = Motore.daSchermo(immagine.data, W, H);
     await Promise.all(squadra.map((w) => { const d = s.d.slice(); return w.fai('schermo', { w: W, h: H, d }, [d.buffer]); }));
@@ -371,5 +399,5 @@
       trovati: [...ok, ...ignoti].map((v) => ({ id: v.id && v.id.split('~')[0], x: v.x, y: v.y, w: v.w, h: v.h, s: +v.s.toFixed(3), certo: sicuro(v), cella: v.cella || null })).sort((a, b) => a.y - b.y || a.x - b.x),
     };
   }
-  window.Scanner = { spia: null, ferma, carica, scansiona, QUANTI };
+  window.Scanner = { spia: null, ferma, carica, scansiona, memoria, QUANTI };
 })();

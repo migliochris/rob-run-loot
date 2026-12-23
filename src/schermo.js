@@ -2,7 +2,7 @@
 const $ = (s) => document.querySelector(s);
 const el = (tag, classe, testo) => { const e = document.createElement(tag); if (classe) e.className = classe; if (testo != null) e.textContent = testo; return e; };
 const dati = new URLSearchParams(location.search); let id = null, tasto = 'Esc';
-async function mostra(m) { ({ id, tasto } = m); const f = $('#foto'); f.src = `/scatti/${id}.png`; try { await f.decode(); } catch { /* si chiude con un tasto */ } api.sopraPronta(); }
+async function mostra(m) { ({ id, tasto } = m); $('#box').replaceChildren(); $('#box').classList.remove('calmo'); $('#targa').hidden = true; $('#pillola').textContent = 'Cerco gli oggetti…'; const f = $('#foto'); f.src = `/scatti/${id}.png`; try { await f.decode(); } catch { /* si chiude con un tasto */ } api.sopraPronta(m.id); }
 api.suFoto(mostra); if (dati.get('id')) mostra({ id: dati.get('id'), tasto: dati.get('tasto') || 'Esc' });
 
 api.suSopra((m) => {
@@ -10,6 +10,7 @@ api.suSopra((m) => {
   const p = $('#pillola'), chiudi = el('small', '', `${tasto} per togliere`);
   if (m.errore) { p.replaceChildren(m.errore, chiudi); return; }
   const kx = innerWidth / m.w, ky = innerHeight / m.h, n = (v) => m.box.filter((b) => b.v === v).length;
+  $('#box').classList.toggle('calmo', $('#box').childElementCount > 0); // ritocco di riquadri già mostrati: niente animazione
   $('#box').replaceChildren(...m.box.map((b) => {
     const e = el('div', `b ${b.v}`); e.style.cssText = `left:${b.x * kx}px;top:${b.y * ky}px;width:${b.w * kx}px;height:${b.h * ky}px`;
     e.onmouseenter = () => {

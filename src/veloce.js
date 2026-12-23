@@ -199,8 +199,9 @@
     return [];
   }
   // Zone da leggere: { x, y, w, h, u, nx, ny, pan, slot, solo, gruppo }
-  function zone(rgba, W, H, attese, tutte) {
-    const ps = griglie(rgba, W, H, attese, tutte), out = [];
+  const zone = (rgba, W, H, attese, tutte) => zoneDi(rgba, W, H, griglie(rgba, W, H, attese, tutte));
+  function zoneDi(rgba, W, H, ps) {
+    const out = [];
     ps.forEach((p, pan) => {
       const pp = posti(rgba, W, H, p);
       for (const b of blocchi(rgba, W, H, p)) out.push({ x: b.x, y: b.y, w: b.nx * p.P, h: b.ny * p.P, nx: b.nx, ny: b.ny, u: p.P / CELLA, P: p.P, pan });
@@ -225,8 +226,26 @@
     if (!z.slot && (mx < z.nx || my < z.ny)) { const t = taglia(rgba, W, H, z, icone); if (t.length > 1 || (t.length && largo(v, z))) return { z, v, ok: t, resto: avanzi(rgba, W, H, z, t) }; if (largo(v, z)) return { z, v, ok: null }; }
     return { z, v, ok: [v] };
   }
+  // A memoria: z.prima = { id, s } è quello che c'era lì l'ultima volta, basta controllare che ci sia ancora.
+  function memoria(rgba, W, H, z, icone) {
+    const i = icone.find((q) => q.id === z.prima.id), v = i && migliore(rgba, W, H, { ...z, solo: null, gruppo: null }, [i], { ritocchi: z.prima.s < .86 ? [1, .97, 1.03] : [1] });
+    return { z, ok: v && v.s >= Math.max(.76, z.prima.s - .04) ? [v] : null };
+  }
   // Primo giro: la zona così com'è.
-  function primo(rgba, W, H, z, icone) { const v = migliore(rgba, W, H, z, icone); return v && v.s >= BUONO ? accetta(rgba, W, H, z, v, icone) : { z, v, ok: null }; }
+  function primo(rgba, W, H, z, icone) {
+    const v = migliore(rgba, W, H, z, icone); return v && v.s >= BUONO ? accetta(rgba, W, H, z, v, icone) : { z, v, ok: null };
+  }
+  // Per ogni zona, gli oggetti che l'ultima volta la riempivano esattamente. null = lì è cambiato qualcosa: si rilegge da zero.
+  function ricorda(z, vecchi) {
+    const m = z.P * .12, su = vecchi.filter((v) => !!v.z.slot === !!z.slot && v.cella[0] < z.x + z.w - m && v.cella[0] + v.cella[2] > z.x + m && v.cella[1] < z.y + z.h - m && v.cella[1] + v.cella[3] > z.y + m); if (!su.length) return null;
+    const intere = (n) => Math.abs(n - Math.round(n)) < .08; let area = 0; const out = [];
+    for (const v of su) {
+      const i = (v.cella[0] - z.x) / z.P, j = (v.cella[1] - z.y) / z.P; area += v.cella[2] * v.cella[3];
+      if (Math.abs(v.z.P - z.P) > 1 || !intere(i) || !intere(j) || i < -.1 || j < -.1 || v.cella[0] + v.cella[2] > z.x + z.w + m || v.cella[1] + v.cella[3] > z.y + z.h + m) return null;
+      out.push({ ...z, x: z.x + Math.round(i) * z.P, y: z.y + Math.round(j) * z.P, w: v.cella[2], h: v.cella[3], nx: v.z.nx, ny: v.z.ny, prima: { id: v.id, s: v.s } });
+    }
+    return Math.abs(area / (z.w * z.h) - 1) < .05 ? out : null;
+  }
   // Tutti i ritagli di un blocco: restano i migliori che non si pestano.
   function taglia(rgba, W, H, z, icone) {
     const pezzi = [], presi = new Set();
@@ -246,11 +265,11 @@
     return { z, v: w, ok: null };
   }
   // Il regista. esegui(nome, lista) fa girare una delle funzioni qui sopra su ogni voce (nei worker, in parallelo).
-  async function tutto({ pannelli: ps, zone: zs }, esegui, contorno) { // contorno(z) = quanto la zona è chiusa da righe vere
-    let r = await esegui('primo', zs); const noti = ps.map(() => 0), conta = () => { noti.fill(0); for (const e of r) if (e.ok) noti[e.z.pan] += e.ok.length; }; conta();
+  async function tutto({ pannelli: ps, zone: zs, sicuri = [] }, esegui, contorno) { // contorno(z) = quanto la zona è chiusa da righe vere
+    let r = await esegui('primo', zs); const noti = ps.map(() => 0), conta = () => { noti.fill(0); for (const v of sicuri) noti[v.z.pan]++; for (const e of r) if (e.ok) noti[e.z.pan] += e.ok.length; }; conta();
     // Un pannello senza neanche un oggetto riconosciuto è un pezzo di interfaccia o di sfondo: non ci si perde tempo.
     const da = r.filter((e) => !e.ok && noti[e.z.pan]); if (da.length) { const n = await esegui('secondo', da); r = r.filter((e) => !da.includes(e)).concat(n); conta(); }
-    let ok = r.flatMap((e) => e.ok || []); const dubbi = [...r.filter((e) => !e.ok && !e.z.slot && noti[e.z.pan]), ...r.flatMap((e) => (e.resto || []).map((z) => ({ z, v: null })))];
+    let ok = sicuri.concat(r.flatMap((e) => e.ok || [])); const dubbi = [...r.filter((e) => !e.ok && !e.z.slot && noti[e.z.pan]), ...r.flatMap((e) => (e.resto || []).map((z) => ({ z, v: null })))];
     if (dubbi.length > 0) {
       const occupate = ok.map((v) => ({ pan: v.z.pan, c: v.cella })), libera = (q) => { const p = ps[q.pan], m = q.P * .3; return q.x > p.x0 - m && q.y > p.y0 - m && q.x + q.w < p.x0 + p.col * p.P + m && q.y + q.h < p.y0 + p.righe * p.P + m && !occupate.some(({ pan, c }) => pan === q.pan && c[0] < q.x + q.w - m && c[0] + c[2] > q.x + m && c[1] < q.y + q.h - m && c[1] + c[3] > q.y + m); };
       const liste = dubbi.map(({ z }) => { const l = []; for (let ny = 1; ny <= 3; ny++) for (let nx = 1; nx <= 4; nx++) for (let j = 1 - ny; j <= 0; j++) for (let i = 1 - nx; i <= 0; i++) { const q = parte(z, i, j, nx, ny); if (nx * ny > 1 && libera(q)) l.push(q); } return l; });
@@ -267,6 +286,6 @@
     const si = r.filter((v) => v.id), media = si.reduce((a, v) => a + v.s, 0) / (si.length || 1), piene = zone.filter((z) => !z.slot).length;
     return { n: si.reduce((a, v) => a + v.s, 0) - (r.length - si.length) * .5, sicura: si.length >= 3 && media >= .85 && si.length >= piene * .8 };
   }
-  const LAVORI = { primo, secondo };
-  G.Veloce = { molle, riga, CELLA, luce, bordi, pannelli, aggancia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, LAVORI, tutto };
+  const LAVORI = { memoria, primo, secondo };
+  G.Veloce = { molle, riga, CELLA, luce, bordi, pannelli, aggancia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, zoneDi, ricorda, LAVORI, tutto };
 })(typeof self !== 'undefined' ? self : globalThis);
