@@ -1,0 +1,14 @@
+# Build e dipendenze
+node_modules/
+dist/
+# File di lavoro locali
+prove/
+.claude/
+assets/astra/
+assets/gioco/capsula.jpg
+assets/gioco/hero.jpg
+assets/gioco/logo.png
+# Dati personali: MAI nel repository
+dati/
+scatti/
+*.log

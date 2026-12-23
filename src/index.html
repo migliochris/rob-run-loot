@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; worker-src 'self'">
+  <title>Rob Run Loot</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="sfondo" aria-hidden="true"><i class="scena tramonto"></i><i class="scena notte"></i><i class="velo"></i><i class="sirene"></i><i class="buio"></i></div>
+  <canvas class="fx" id="fx" aria-hidden="true"></canvas>
+
+  <header class="barra">
+    <div class="marchio"><img src="/assets/gioco/logo-barra.png" alt="Rob Run" draggable="false">LOOT</div>
+    <div class="drag"></div>
+    <nav class="segmenti" id="nav" role="tablist">
+      <button class="seg" data-pag="scan" role="tab">Inventario</button>
+      <button class="seg" data-pag="coll" role="tab">Collection</button>
+      <button class="seg" data-pag="imp" role="tab">Impostazioni</button>
+    </nav>
+    <div class="drag"></div>
+    <button class="btn nero nuova" id="nuova" hidden></button>
+    <button class="agg" id="agg" title="Oggetti, icone, prezzi e collection"><i class="agg-anello"></i><span id="agg-testo"></span></button>
+    <button class="tb" data-win="min" title="Riduci"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+    <button class="tb" data-win="max" title="Ingrandisci"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5"/></svg></button>
+    <button class="tb tb-chiudi" data-win="close" title="Chiudi"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+  </header>
+
+  <main>
+    <section class="pag" id="p-scan">
+      <div class="vuoto" id="vuoto">
+        <h1>Apri l'inventario e premi <kbd class="tasto-nome"></kbd></h1>
+        <p>Faccio uno screenshot e ti dico cosa tenere per le collection e cosa vendere.</p>
+        <div class="riga"><button class="btn nero" data-fai="scatta">Fai lo screenshot</button><button class="btn" data-fai="file">Apri un'immagine</button></div>
+        <small>Puoi anche incollare uno screenshot con Ctrl+V o trascinarlo qui.</small>
+      </div>
+      <div class="esito" id="esito" hidden>
+        <div class="sinistra">
+          <div class="foto" id="foto"><div class="tela" id="tela"><img id="scatto" alt="Screenshot dell'inventario" draggable="false"><div id="box"></div></div>
+            <div class="lavoro" id="lavoro" hidden><i class="raggio"></i><div class="lav-carta"><b id="lav-testo">Cerco gli oggetti…</b><div class="prog"><i id="lav-barra"></i></div></div></div>
+          </div>
+          <div class="sotto">
+            <div class="storia" id="storia"></div>
+            <button class="btn" id="intero">Schermo intero</button>
+            <button class="btn nero" data-fai="scatta">Nuovo <kbd class="tasto-nome"></kbd></button>
+          </div>
+        </div>
+        <aside class="destra">
+          <div class="somme" id="somme"></div>
+          <div class="quasi" id="complete" hidden></div>
+          <div class="lista" id="lista"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="pag" id="p-coll" hidden>
+      <div class="testa"><h1>Collection</h1><p>Spegni quelle che non ti interessano o non hai ancora sbloccato: i loro oggetti diventano da vendere.</p></div>
+      <div id="coll"></div>
+    </section>
+
+    <section class="pag" id="p-imp" hidden>
+      <div class="testa"><h1>Impostazioni</h1></div>
+      <div class="righe" id="imp"></div>
+    </section>
+  </main>
+
+  <div class="menu" id="menu" hidden></div>
+  <div class="toast" id="toast"></div>
+  <script src="fx.js"></script>
+  <script src="motore.js"></script>
+  <script src="scanner.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Costruisce l'installer per Windows e lo pubblica nella Release di GitHub: da lì le app installate si aggiornano da sole.
+# Parte quando si carica un tag come v1.3.0 (npm run rilascio), oppure a mano da "Actions".
+name: Build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build e pubblicazione
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}

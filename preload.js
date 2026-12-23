@@ -1,0 +1,19 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const su = (canale) => (fn) => ipcRenderer.on(canale, (_e, m) => fn(m));
+contextBridge.exposeInMainWorld('api', {
+  stato: () => ipcRenderer.invoke('stato'),
+  finestra: (cosa) => ipcRenderer.send('finestra', cosa),
+  config: (d) => ipcRenderer.invoke('config', d),
+  tasto: (t) => ipcRenderer.invoke('tasto', t),
+  scatta: () => ipcRenderer.invoke('scatta'),
+  importa: (buf) => ipcRenderer.invoke('importa', buf),
+  apriFile: () => ipcRenderer.invoke('apriFile'),
+  salvaRisultato: (id, r) => ipcRenderer.invoke('salvaRisultato', id, r),
+  eliminaScatto: (id) => ipcRenderer.invoke('eliminaScatto', id),
+  impara: (id, png) => ipcRenderer.invoke('impara', id, png),
+  sopra: (d) => ipcRenderer.send('sopra', d), sopraPronta: () => ipcRenderer.send('sopraPronta'), chiudiSopra: () => ipcRenderer.send('chiudiSopra'), suSopra: su('sopra'), suFerma: su('ferma'),
+  cercaVersione: () => ipcRenderer.send('cercaVersione'), installa: () => ipcRenderer.send('installa'), suVersione: su('versione'),
+  aggiorna: () => ipcRenderer.invoke('aggiorna'),
+  suScatto: su('scatto'), suCatalogo: su('catalogo'), suAvanza: su('avanza'), suErrore: su('errore'),
+  percorso: (f) => webUtils.getPathForFile(f),
+});
