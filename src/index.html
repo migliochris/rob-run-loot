@@ -31,7 +31,7 @@
     <section class="pag" id="p-scan">
       <div class="vuoto" id="vuoto">
         <h1>Apri l'inventario e premi <kbd class="tasto-nome"></kbd></h1>
-        <p>Faccio uno screenshot e ti dico cosa tenere per le collection e cosa vendere.</p>
+        <p id="spiega"></p>
         <div class="riga"><button class="btn nero" data-fai="scatta">Fai lo screenshot</button><button class="btn" data-fai="file">Apri un'immagine</button></div>
         <small>Puoi anche incollare uno screenshot con Ctrl+V o trascinarlo qui.</small>
       </div>
@@ -67,6 +67,7 @@
     </section>
   </main>
 
+  <div class="patto" id="patto" hidden></div>
   <div class="menu" id="menu" hidden></div>
   <div class="toast" id="toast"></div>
   <script src="fx.js"></script>
@@ -77,6 +78,7 @@
   <script src="numeri.js"></script>
   <script src="cassa.js"></script>
   <script src="casse.js"></script>
+  <script src="vivo.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

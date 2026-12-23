@@ -6,7 +6,7 @@ let S = null, CAT = null, PER = new Map(), DOVE = new Map(); // stato, catalogo,
 let aperto = null, filtro = null, interoOn = false, pronto = false;
 
 function avviso(t, err) { const x = $('#toast'); x.textContent = t; x.classList.toggle('err', !!err); x.classList.add('show'); clearTimeout(avviso.t); avviso.t = setTimeout(() => x.classList.remove('show'), err ? 7000 : 3200); }
-const salva = async (d) => { S.config = await api.config(d); };
+const salva = async (d) => { S.config = await api.config(d); Vivo.ridai(); };
 
 // ---------- cosa fare di ogni oggetto ----------
 const accese = () => CAT.collection.filter((c) => !S.config.spente.includes(c.id));
@@ -158,7 +158,7 @@ function inquadra(subito) {
 }
 
 // Le foto lette da un lettore più vecchio si rileggono quando si aprono, tranne quelle corrette a mano.
-const LETTORE = 2, vecchia = (r) => r && r.lettore !== LETTORE && !r.mano && !r.trovati.some((t) => t.certo && t.s < .74);
+const dalVivo = () => S.config.vivo === true, LETTORE = 2, vecchia = (r) => r && r.lettore !== LETTORE && !r.mano && !r.trovati.some((t) => t.certo && t.s < .74);
 let giro = 0;
 async function apri(s) {
   const mio = ++giro; aperto = s; filtro = null; chiudiMenu(); vai('scan');
@@ -250,14 +250,14 @@ document.addEventListener('click', (e) => { if (!e.target.closest('#menu')) chiu
 // ---------- collection ----------
 function interruttore(on, etichetta, fn) { const b = el('button', `interr${on ? ' on' : ''}`); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on); b.setAttribute('aria-label', etichetta); b.onclick = fn; return b; }
 function disegnaCollection() {
-  const ho = new Set(aperto?.r ? giudica(aperto.r).filter((t) => t.v !== 'dubbio').map((t) => t.id) : []), liste = [...new Set(CAT.collection.map((c) => c.lista))];
+  const vista = (dalVivo() && Vivo.ultima) || aperto?.r, ho = new Set(vista ? giudica(vista).filter((t) => t.v !== 'dubbio').map((t) => t.id) : []), liste = [...new Set(CAT.collection.map((c) => c.lista))];
   const cambia = async (ids, on) => { const s = new Set(S.config.spente); ids.forEach((i) => (on ? s.delete(i) : s.add(i))); await salva({ spente: [...s] }); disegnaCollection(); disegna(); };
   $('#coll').replaceChildren(...liste.map((l) => {
     const c = CAT.collection.filter((x) => x.lista === l), on = c.filter((x) => !S.config.spente.includes(x.id)), g = el('div', 'gruppo'), h = el('header'), gr = el('div', 'griglia');
     h.append(el('h2', '', c[0].nomeLista), el('small', '', `${on.length} di ${c.length} attive · ${soldi(c[0].premio)} l'una`), interruttore(on.length > 0, `Tutte le ${c[0].nomeLista}`, () => cambia(c.map((x) => x.id), !on.length)));
     gr.append(...c.map((x) => {
       const att = on.includes(x), s = el('div', `set${att ? '' : ' off'}`), su = el('div', 'su'), t = el('div'), p = el('div', 'pezzi'), n = x.pezzi.filter((q) => ho.has(q.id)).length;
-      t.append(el('b', '', `${x.nomeLista} ${x.n}`), el('small', '', n ? `${n} di ${x.pezzi.length} nell'ultimo screenshot` : soldi(x.premio)));
+      t.append(el('b', '', `${x.nomeLista} ${x.n}`), el('small', '', n ? `${n} di ${x.pezzi.length} nell'ultimo ${dalVivo() ? 'inventario' : 'screenshot'}` : soldi(x.premio)));
       su.append(t, interruttore(att, `${x.nomeLista} ${x.n}`, () => cambia([x.id], !att)));
       p.append(...x.pezzi.map((q) => { const d = el('div', `pezzo${ho.has(q.id) ? ' ho' : ''}`), i = el('img'); i.src = PER.get(q.id)?.icona || ''; i.alt = q.nome; i.loading = 'lazy'; d.style.setProperty('--rar', PER.get(q.id)?.colore || '#888'); d.title = `${q.nome}${q.q > 1 ? ` ×${q.q}` : ''}`; d.append(i); if (q.q > 1) d.append(el('em', '', `×${q.q}`)); return d; }));
       s.append(su, p); return s;
@@ -278,16 +278,30 @@ function disegnaImpostazioni() {
   const tara = el('button', 'btn', 'Rifai la misura'); tara.onclick = async () => { await salva({ misure: {} }); S.rimisura = true; avviso('Fatto: al prossimo screenshot misuro di nuovo la grandezza delle icone.'); };
   $('#imp').replaceChildren(
     riga(`Versione ${v.versione}`, testoVersione(), ver),
-    riga('Tasto per lo screenshot', S.config.tasto === ALT ? 'Un tocco mostra i riquadri, un altro li toglie. Funziona solo dentro il gioco e con l\'inventario aperto.' : S.tastoOk ? 'Funziona anche mentre sei nel gioco.' : 'Questo tasto lo sta già usando un altro programma: scegline un altro.', tasto),
-    riga('Schermo del gioco', 'Quale schermo fotografare.', sel),
-    si('sopra', 'Riquadri direttamente sullo schermo', 'Premi il tasto e i riquadri compaiono sullo schermo, lo ripremi e spariscono. Ogni volta rileggo quello che hai davanti.'),
-    ...(S.config.sopra ? [] : [si('davanti', 'Mostra subito il risultato', 'Dopo lo screenshot questa finestra passa davanti al gioco. Se hai due schermi puoi spegnerlo e tenerla sull\'altro.')]),
+    riga(dalVivo() ? 'Tasto dei riquadri' : 'Tasto per lo screenshot', !S.tastoOk ? 'Questo tasto lo sta già usando un altro programma: scegline un altro.' : dalVivo() ? `Accende e spegne i riquadri${S.config.tasto === ALT ? '. Funziona solo dentro il gioco.' : '.'}` : S.config.tasto === ALT ? 'Un tocco mostra i riquadri, un altro li toglie. Funziona solo dentro il gioco e con l\'inventario aperto.' : 'Funziona anche mentre sei nel gioco.', tasto),
+    riga('Riquadri dal vivo (overlay)', dalVivo() ? 'Accesi: stanno sopra il gioco e seguono gli oggetti, senza screenshot. Spegnili per tornare allo screenshot.' : 'Al posto dello screenshot, i riquadri stanno sopra il gioco e seguono gli oggetti mentre scorri e li sposti.', interruttore(dalVivo(), 'Riquadri dal vivo', async () => { if (!dalVivo()) return patto(); await salva({ vivo: false }); testi(); disegnaImpostazioni(); })),
+    ...(dalVivo() ? [] : [
+      riga('Schermo del gioco', 'Quale schermo fotografare.', sel),
+      si('sopra', 'Riquadri direttamente sullo schermo', 'Premi il tasto e i riquadri compaiono sullo schermo, sopra lo screenshot. Lo ripremi e spariscono.'),
+      ...(S.config.sopra ? [] : [si('davanti', 'Mostra subito il risultato', 'Dopo lo screenshot questa finestra passa davanti al gioco. Se hai due schermi puoi spegnerlo e tenerla sull\'altro.')]),
+    ]),
     si('doppioni', 'Vendi i doppioni', 'Se un pezzo da collection ce l\'hai più volte, ne tieni quanti ne servono e gli altri diventano rossi.'),
-    si('suono', 'Suono a lettura finita', 'Un piccolo segnale quando i box sono pronti.'),
+    si('suono', dalVivo() ? 'Suono delle casse' : 'Suono a lettura finita', dalVivo() ? 'Un piccolo segnale quando aggiungo qualcosa a una cassa.' : 'Un piccolo segnale quando i box sono pronti.'),
     ...(S.avvio == null ? [] : [riga('Avvia con Windows', 'Parte nascosto vicino all\'orologio.', interruttore(S.avvio, 'Avvia con Windows', async () => { S.avvio = !S.avvio; await api.config({ avvio: S.avvio }); disegnaImpostazioni(); }))]),
     riga('Oggetti e collection', S.agg.errore ? `${S.agg.errore}. Uso i dati che ho già.` : CAT ? `${CAT.oggetti.length} oggetti e ${CAT.collection.length} collection, aggiornati ${quando(CAT.aggiornato)}. Si ricontrolla da solo ogni 3 ore.` : 'Li sto scaricando.', agg),
     riga('Riconoscimento', 'Se dopo un aggiornamento del gioco sbaglia tutto, rifai la misura delle icone.', tara),
   );
+}
+// I riquadri dal vivo sono un overlay: si accendono solo dopo averlo letto e scelto.
+function patto() {
+  const p = $('#patto'), d = el('div'), r = el('div', 'riga'), scegli = (v) => async () => { p.hidden = true; if (!v) return; await salva({ vivo: true }); testi(); disegnaImpostazioni(); };
+  const si = el('button', 'btn nero', 'Accendi i riquadri'), no = el('button', 'btn', 'No, resto agli screenshot'); si.onclick = scegli(true); no.onclick = scegli(false); r.append(si, no);
+  d.append(el('h2', '', 'Accendere i riquadri dal vivo?'), el('p', '', 'Verde da tenere, rosso da vendere, direttamente sull\'inventario. Seguono gli oggetti quando scorri o li sposti, e mouse e tasti continuano ad andare al gioco.'),
+    el('p', 'rischio', 'È un overlay. L\'app guarda solo l\'immagine del gioco e non tocca nient\'altro, ma Kefir scrive che gli overlay che danno un vantaggio scorretto possono portare al ban. Che non succeda non te lo può garantire nessuno: decidi tu.'), r);
+  d.setAttribute('role', 'dialog'); p.replaceChildren(d); p.hidden = false; si.focus();
+}
+function testi() {
+  nomiTasto(); $('#spiega').textContent = dalVivo() ? 'I riquadri compaiono sopra il gioco: verde da tenere per le collection, rosso da vendere. Ripremi il tasto per toglierli.' : 'Faccio uno screenshot e ti dico cosa tenere per le collection e cosa vendere.';
 }
 const quando = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'adesso' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.round(m / 60)} ore fa` : new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }); };
 function ascolta(b) {
@@ -295,7 +309,7 @@ function ascolta(b) {
   let solo = false; // Alt sinistro premuto e lasciato da solo
   const fine = () => { removeEventListener('keydown', su, true); removeEventListener('keyup', giu, true); removeEventListener('mousedown', via, true); disegnaImpostazioni(); };
   const via = (e) => { if (e.target !== b) fine(); };
-  const scegli = async (t) => { const r = await api.tasto(t); S.config.tasto = r.tasto; S.tastoOk = r.ok || S.tastoOk; avviso(r.ok ? `Da ora il tasto è ${nomeDi(r.tasto)}` : 'Questo tasto non è disponibile: resta quello di prima.', !r.ok); nomiTasto(); fine(); };
+  const scegli = async (t) => { const r = await api.tasto(t); S.config.tasto = r.tasto; S.tastoOk = r.ok || S.tastoOk; avviso(r.ok ? `Da ora il tasto è ${nomeDi(r.tasto)}` : 'Questo tasto non è disponibile: resta quello di prima.', !r.ok); testi(); fine(); };
   const giu = (e) => { if (e.code === 'AltLeft' && solo) { e.preventDefault(); scegli(ALT); } };
   const su = async (e) => {
     e.preventDefault(); e.stopPropagation(); solo = e.code === 'AltLeft' && !e.ctrlKey && !e.shiftKey;
@@ -363,4 +377,4 @@ api.suCatalogo(async (m) => {
   if (m.nuovi.length) avviso(`Nuovi oggetti nel gioco: ${m.nuovi.slice(0, 4).join(', ')}${m.nuovi.length > 4 ? ` e altri ${m.nuovi.length - 4}` : ''}`);
 });
 setInterval(() => S && !S.agg.inCorso && statoDati(), 60000);
-window.avvio = (async () => { S = await api.stato(); for (const s of S.storia) if (vecchia(s.r)) s.r = null; nomiTasto(); statoDati(); statoVersione(); await document.fonts.ready; vai('scan'); disegna(); if (!S.tastoOk) S.tastoOk = (await api.stato()).tastoOk; await usa(S.catalogo); statoDati(); })();
+window.avvio = (async () => { S = await api.stato(); for (const s of S.storia) if (vecchia(s.r)) s.r = null; testi(); statoDati(); statoVersione(); await document.fonts.ready; vai('scan'); disegna(); if (!S.tastoOk) S.tastoOk = (await api.stato()).tastoOk; await usa(S.catalogo); statoDati(); })();

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   salvaRisultato: (id, r) => ipcRenderer.invoke('salvaRisultato', id, r),
   eliminaScatto: (id) => ipcRenderer.invoke('eliminaScatto', id),
   impara: (id, png) => ipcRenderer.invoke('impara', id, png),
+  suVivo: su('vivo'), suMouse: su('mouse'), riquadri: (d) => ipcRenderer.send('riquadri', d), suRiquadri: su('riquadri'), vivoCaduto: (m) => ipcRenderer.send('vivoCaduto', m),
   sopra: (d) => ipcRenderer.send('sopra', d), sopraPronta: (id) => ipcRenderer.send('sopraPronta', id), trovato: () => ipcRenderer.send('trovato'), chiudiSopra: () => ipcRenderer.send('chiudiSopra'), suSopra: su('sopra'), suFerma: su('ferma'),
   cercaVersione: () => ipcRenderer.send('cercaVersione'), installa: () => ipcRenderer.send('installa'), suVersione: su('versione'),
   cassa: (on) => ipcRenderer.send('cassa', on), salvaCasse: (l) => ipcRenderer.invoke('salvaCasse', l),

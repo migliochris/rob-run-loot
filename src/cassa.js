@@ -52,7 +52,7 @@
       else if (!i.arma) o.q = N.quantita(data, W, H, t.cella, P)?.n || 1;
       return o;
     }).filter((o) => o.c >= 0 && o.c + o.w <= COL && o.r >= 0 && (o.certo || (o.r >= prima && o.r + o.h - 1 <= ultima))).sort(ordina);
-    return { righe: su == null ? null : righe, sicura: su != null, prima: Math.max(0, prima), ultima, valore, borsa, oggetti };
+    return { righe: su == null ? null : righe, sicura: su != null, prima: Math.max(0, prima), ultima, valore, borsa, oggetti, x0, y0, P, base };
   }
 
   const chi = (o) => `${o.id}@${o.c},${o.r}`, dentro = (o, a, b) => o.r >= a && o.r + o.h - 1 <= b;

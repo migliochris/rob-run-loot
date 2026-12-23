@@ -124,7 +124,8 @@
     // Colonne vere: ci si allarga (o si stringe) finché sopra e sotto le caselle ci sono le righe.
     const x0 = p.x0 + bx.d, colonna = (c) => { let s = 0; for (let r = 0; r <= righe; r++) for (let t = 0; t < 8; t++) { const X = Math.round(x0 + (c + .1 + .8 * t / 7) * P), Y = Math.round(y0 + r * P - .5); if (X < 0 || X >= W) return 0; s += Math.max(passo(X, Y, true), passo(X, Y + 1, true), passo(X, Y - 1, true)); } return s / (8 * (righe + 1)); };
     const fianco = (c) => { let m = 0; for (let d = -2; d <= 2; d++) { let s = 0; for (let r = 0; r < righe; r++) for (let t = 0; t < 8; t++) s += passo(Math.round(x0 + c * P - .5) + d, Math.round(y0 + (r + .1 + .8 * t / 7) * P), false); m = Math.max(m, s / (8 * righe)); } return m; };
-    let c0 = 0, c1 = p.col - 1; while (c0 < c1 && colonna(c0) < .4) c0++; while (c1 > c0 && colonna(c1) < .4) c1--; while (c0 > -8 && colonna(c0 - 1) > TOLL.largo && fianco(c0 - 1) > TOLL.fianco) c0--; while (c1 < 14 && colonna(c1 + 1) > TOLL.largo && fianco(c1 + 2) > TOLL.fianco) c1++;
+    let c0 = 0, c1 = p.col - 1; const via = (c, lato) => { const v = colonna(c); return v < .4 && !(v > .15 && fianco(lato) > .6); }; // tanti oggetti alti = poche righe: se il bordo di fuori c'è, la colonna resta
+    while (c0 < c1 && via(c0, c0)) c0++; while (c1 > c0 && via(c1, c1 + 1)) c1--; while (c0 > -8 && colonna(c0 - 1) > TOLL.largo && fianco(c0 - 1) > TOLL.fianco) c0--; while (c1 < 14 && colonna(c1 + 1) > TOLL.largo && fianco(c1 + 2) > TOLL.fianco) c1++;
     return { P, x0: x0 + c0 * P, y0, righe, col: c1 - c0 + 1, sy: best.s / (righe + 1) + .3, sx: forzaX };
   }
   // Blocchi di un pannello: caselle piene unite dove manca la riga. { c, r, nx, ny }
@@ -200,7 +201,19 @@
   }
   // Zone da leggere: { x, y, w, h, u, nx, ny, pan, slot, solo, gruppo }
   const zone = (rgba, W, H, attese, tutte) => zoneDi(rgba, W, H, griglie(rgba, W, H, attese, tutte));
+  // Borsa e cassa occupano la stessa fascia di schermo. Se di una si vedono meno file (foto compresse, tanti oggetti larghi) si prova ad allungarla: qui bastano meno lati.
+  function pareggia(rgba, W, H, ps) {
+    const L = (X, Y) => { const o = (Y * W + Math.min(W - 1, Math.max(0, X))) * 4; return rgba[o] + rgba[o + 1] + rgba[o + 2]; };
+    return ps.map((p) => {
+      const { P } = p, m = ps.find((q) => q !== p && q.col === 6 && q.righe >= 8 && q.righe > p.righe && Math.abs(q.P / P - 1) < .01 && Math.abs(Math.abs(q.x0 - p.x0) / P - 6.67) < .3); if (p.col !== 6 || !m) return p;
+      const q = Math.max(2, Math.round(P * .03)), su = m.y0 - P * .45, giu = m.y0 + (m.righe + .45) * P;
+      const lati = (r) => { const y = p.y0 + r * P; if (y < su || y + P > giu || y < 0 || y + P > H) return 0; let n = 0; for (let c = 0; c <= 6; c++) { let b = 0; for (let d = -2; d <= 2; d++) { const X = Math.round(p.x0 + c * P - .5) + d; let s = 0; for (let t = 0; t < 12; t++) { const Y = Math.round(y + (.1 + .8 * t / 11) * P), v = L(X, Y); if (Math.abs(v - L(X - q, Y)) >= TOLL.riga || Math.abs(v - L(X + q, Y)) >= TOLL.riga) s++; } b = Math.max(b, s / 12); } if (b > .5) n++; } return n / 7; };
+      let a = p.righe, da = 0; while (lati(a) > .4) a++; while (lati(da - 1) > .4) da--;
+      return a - da === p.righe ? p : { ...p, y0: p.y0 + da * P, righe: a - da };
+    });
+  }
   function zoneDi(rgba, W, H, ps) {
+    ps = pareggia(rgba, W, H, ps);
     const out = [];
     ps.forEach((p, pan) => {
       const pp = posti(rgba, W, H, p);
@@ -300,5 +313,5 @@
     return { n: si.reduce((a, v) => a + v.s, 0) - (r.length - si.length) * .5, sicura: si.length >= 3 && media >= .85 && si.length >= piene * .8 };
   }
   const LAVORI = { memoria, primo, secondo };
-  G.Veloce = { molle, riga, CELLA, luce, bordi, pannelli, aggancia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, zoneDi, ricorda, impronta, distanza, LAVORI, tutto };
+  G.Veloce = { molle, riga, moto, CELLA, luce, bordi, pannelli, aggancia, pareggia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, zoneDi, ricorda, impronta, distanza, LAVORI, tutto };
 })(typeof self !== 'undefined' ? self : globalThis);

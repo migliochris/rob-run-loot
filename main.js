@@ -1,6 +1,6 @@
 // Rob Run Loot: un tasto, uno screenshot dell'inventario, e l'app dice cosa tenere per le collection e cosa vendere.
-// Con il gioco non parla mai: niente overlay, niente lettura di memoria o file, niente tasti o clic simulati.
-// Usa solo la cattura schermo di Windows (come Win+Stamp) e una scorciatoia globale registrata in Windows.
+// Opzione, spenta di base: i riquadri dal vivo, una finestra trasparente sopra il gioco (un overlay) che lascia passare mouse e tasti.
+// Dal gioco prende solo l'immagine, come Win+Stamp o Discord quando condividi una finestra: niente memoria, file o rete del gioco, niente tasti o clic simulati.
 const { app, BrowserWindow, ipcMain, globalShortcut, desktopCapturer, screen, protocol, net, dialog, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const os = require('os');
@@ -14,13 +14,14 @@ if (process.env.RRL_DATI) app.setPath('userData', path.resolve(process.env.RRL_D
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.setAppUserModelId('com.robrunloot.app');
 app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer'); // foto e icone condivise tra i worker senza copiarle
+for (const x of ['disable-accelerated-video-encode', 'disable-accelerated-video-decode']) app.commandLine.appendSwitch(x); // qui non ci sono video, e con certe schede la ripresa di una finestra li fa cadere
 protocol.registerSchemesAsPrivileged([{ scheme: 'loot', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const DATI = path.join(app.getPath('userData'), 'dati'), SCATTI = path.join(DATI, 'scatti'), CONFIG = path.join(DATI, 'config.json'), IMPARATE = path.join(DATI, 'imparate'), CASSE = path.join(DATI, 'casse.json'), EXTRA = path.join(ROOT, 'assets', 'extra');
 fs.mkdirSync(SCATTI, { recursive: true }); fs.mkdirSync(IMPARATE, { recursive: true });
 const CAT = datiLib.crea(DATI);
 const MAX_SCATTI = 20, ORE = 3 * 3600 * 1000;
-const BASE = { tasto: WIN.ok ? ALT : 'F8', alt: true, schermo: 'auto', sopra: true, davanti: true, suono: true, doppioni: false, spente: [], regole: {}, misure: {} }; // misure: grandezza delle icone per ogni schermo («scale», delle versioni vecchie, poteva essere sbagliata)
+const BASE = { tasto: WIN.ok ? ALT : 'F8', alt: true, vivo: false, schermo: 'auto', sopra: true, davanti: true, suono: true, doppioni: false, spente: [], regole: {}, misure: {} }; // vivo: riquadri dal vivo sopra il gioco; misure: grandezza delle icone per ogni schermo («scale», delle versioni vecchie, poteva essere sbagliata)
 
 let win = null, vassoio = null, esci = false, tastoOk = false;
 const scrivi = (f, d) => { fs.writeFileSync(`${f}.tmp`, JSON.stringify(d)); fs.renameSync(`${f}.tmp`, f); };
@@ -130,9 +131,10 @@ ipcMain.on('chiudiSopra', chiudiSopra);
 // Il tasto è un interruttore: mostra, togli, mostra, togli. Ogni volta che mostra rilegge lo schermo di quel momento.
 // cassaViva = si sta fotografando una cassa a pezzi (scheda Casse): i riquadri compaiono solo se la foto non aggiunge niente alla cassa. Lo decide l'app.
 let inArrivo = false, ripensato = false, cassaViva = false;
-ipcMain.on('cassa', (_e, on) => { cassaViva = !!on; if (cassaViva) chiudiSopra(); });
+ipcMain.on('cassa', (_e, on) => { cassaViva = !!on; if (cassaViva) chiudiSopra(); sorveglia(); });
 const vista = () => !!foglio && (!cassaViva || foglio.isVisible());
 async function daTasto({ zitto = false } = {}) {
+  if (vivo()) return acceso ? spegni() : accendi();
   if (vista()) return chiudiSopra();
   if (inArrivo) { ripensato = true; return; } // premuto di nuovo prima che la foto compaia: si lascia perdere
   inArrivo = true; ripensato = false;
@@ -148,12 +150,53 @@ async function daTasto({ zitto = false } = {}) {
     if (config.davanti || !s) mostra(); else if (win && !win.isVisible()) win.showInactive();
   } finally { inArrivo = false; }
 }
+// ---------- riquadri dal vivo (opzione) ----------
+// La pagina dell'app guarda la finestra del gioco e dice dove vanno i riquadri; qui si tiene la finestra trasparente che li disegna.
+// Compare solo con il gioco davanti a tutto e qualcosa da mostrare. Mouse, rotella e tasti passano sotto, al gioco.
+let velo = null, acceso = false, riquadri = null, cartello = null, guardia = null, fonte = null, dove = null, gioco = WIN.gioco;
+const vivo = () => WIN.ok && config.vivo === true;
+function preparaVelo() {
+  if (esci || (velo && !velo.isDestroyed())) return;
+  const f = velo = new BrowserWindow({ ...screen.getPrimaryDisplay().bounds, frame: false, show: false, transparent: true, resizable: false, thickFrame: false, hasShadow: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, title: 'Rob Run Loot', icon: path.join(ROOT, 'assets', 'icon.png'), webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  f.setMenu(null); f.setAlwaysOnTop(true, 'screen-saver'); f.setIgnoreMouseEvents(true); if (PROVA) f.setOpacity(0);
+  f.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); f.webContents.on('will-navigate', (e) => e.preventDefault());
+  f.on('closed', () => { if (velo === f) velo = null; });
+  f.loadURL('loot://app/src/velo.html').catch(() => {}); f.webContents.once('did-finish-load', disegnaVelo);
+}
+function disegnaVelo() {
+  const si = !!fonte && ((acceso && !!riquadri) || !!cartello); if (!velo || velo.isDestroyed()) { if (si) preparaVelo(); return; }
+  velo.webContents.send('riquadri', { riquadri: acceso ? riquadri : null, cartello });
+  if (si && !velo.isVisible()) { velo.showInactive(); velo.moveTop(); } else if (!si && velo.isVisible()) velo.hide();
+}
+function avvisa(t) { cartello = t; clearTimeout(avvisa.t); avvisa.t = setTimeout(() => { cartello = null; disegnaVelo(); if (!acceso && !cassaViva) sorveglia(); }, 1500); }
+// Gioco davanti: si guarda. Gioco dietro, chiuso o riquadri spenti: si smette del tutto.
+function sorveglia() {
+  const serve = vivo() && (acceso || cassaViva), g = (serve || cartello) ? gioco() : null;
+  if (serve && !guardia) guardia = setInterval(sorveglia, 100); else if (!serve && !cartello && guardia) { clearInterval(guardia); guardia = null; }
+  if (g) { const p = JSON.stringify(g.r); if (p !== dove) { dove = p; preparaVelo(); velo.setBounds(screen.screenToDipRect(null, g.r)); } }
+  // Il puntatore finisce nell'immagine e copre un pezzo di casella: chi legge deve sapere dov'è.
+  if (g && serve) { const m = screen.dipToScreenPoint(screen.getCursorScreenPoint()), p = `${m.x},${m.y}`; if (p !== sorveglia.mouse) { sorveglia.mouse = p; manda('mouse', { x: (m.x - g.r.x) / g.r.width, y: (m.y - g.r.y) / g.r.height }); } }
+  const nuova = g ? g.id : null, guarda = serve ? nuova : null;
+  if (guarda !== sorveglia.guarda) { sorveglia.guarda = guarda; if (!guarda) riquadri = null; manda('vivo', guarda ? { fonte: guarda } : {}); }
+  if (nuova !== fonte) { fonte = nuova; disegnaVelo(); }
+}
+function accendi() { acceso = true; avvisa('Riquadri accesi'); sorveglia(); disegnaVelo(); }
+function spegni() { acceso = false; avvisa('Riquadri spenti'); sorveglia(); disegnaVelo(); }
+// Appena si preme il tasto si legge già la prima immagine: quando si lascia i riquadri sono pronti.
+function anticipaVivo() { const g = gioco(), px = g && WIN.foto(g.r); if (px && !nera(px)) manda('vivo', { px, w: g.r.width, h: g.r.height }); return 'accendi'; }
+function rinuncia() { riquadri = null; manda('vivo', {}); }
+ipcMain.on('riquadri', (_e, d) => { riquadri = d; if (acceso) disegnaVelo(); });
+ipcMain.on('vivoCaduto', (_e, m) => { setTimeout(() => { sorveglia.guarda = null; }, 1500); riquadri = null; disegnaVelo(); if (m === 'no') manda('errore', 'Windows non mi lascia guardare la finestra del gioco: mettilo in «finestra senza bordi» nelle impostazioni video.'); }); // la guardia riprova da sola
+
+// ---------- tasto ----------
 // Alt sinistro si guarda solo quando davanti c'è il gioco (dal titolo della finestra) o la nostra foto. Si fotografa e si comincia a leggere appena si preme: quando si lascia è quasi tutto pronto.
 function anticipa(f) { if (!f) return null; const s = usa(f, true, true); if (config.sopra) apriSopra(s); return s; }
 function conferma(s) { manda('conferma', { id: s.id, ok: true }); if (foglio?.scatto === s.id) { foglio.attesa = false; scopri(foglio); } }
 function annulla(s) { manda('conferma', { id: s.id, ok: false }); manda('ferma'); if (foglio?.scatto === s.id) ricicla(foglio); elimina(s.id); }
-const nelGioco = () => /^rob ?run$/i.test(WIN.titolo().trim());
-const alt = require('./lib/alt')({ giu: WIN.giu, vale: () => nelGioco() || (!!foglio && foglio.isVisible()), inizio: () => (vista() ? 'togli' : inArrivo ? null : anticipa(istantanea())), tocco: (s) => (s === 'togli' ? chiudiSopra() : s ? conferma(s) : daTasto({ zitto: true })), via: (s) => { if (s && s !== 'togli') annulla(s); } });
+const alt = require('./lib/alt')({ giu: WIN.giu, vale: () => !!gioco() || (!!foglio && foglio.isVisible()),
+  inizio: () => (vivo() ? (acceso ? 'spegni' : anticipaVivo()) : vista() ? 'togli' : inArrivo ? null : anticipa(istantanea())),
+  tocco: (s) => (s === 'accendi' || s === 'spegni' ? daTasto() : s === 'togli' ? chiudiSopra() : s ? conferma(s) : daTasto({ zitto: true })),
+  via: (s) => { if (s === 'accendi') rinuncia(); else if (s && s !== 'togli' && s !== 'spegni') annulla(s); } });
 function registra(t) {
   globalShortcut.unregisterAll(); alt.ferma();
   if (t === ALT) return (tastoOk = WIN.ok && alt.avvia());
@@ -223,7 +266,9 @@ ipcMain.handle('stato', () => ({
 ipcMain.handle('config', (_e, d) => {
   if ('avvio' in d) { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!d.avvio, args: ['--nascosto'] }); }
   for (const k of Object.keys(BASE)) if (k in d && k !== 'tasto') config[k] = d[k];
-  scrivi(CONFIG, config); if ('sopra' in d) { if (d.sopra) preparaSopra(); else if (scorta && !scorta.isDestroyed()) scorta.destroy(); } return config;
+  scrivi(CONFIG, config); if ('sopra' in d) { if (d.sopra) preparaSopra(); else if (scorta && !scorta.isDestroyed()) scorta.destroy(); }
+  if ('vivo' in d) { chiudiSopra(); if (vivo()) preparaVelo(); else { acceso = false; cartello = null; riquadri = null; } sorveglia(); if (!vivo() && velo && !velo.isDestroyed()) velo.destroy(); aggiornaVassoio(); }
+  return config;
 });
 ipcMain.handle('tasto', (_e, t) => {
   const prima = config.tasto;
@@ -267,7 +312,7 @@ function crea() {
 function aggiornaVassoio() {
   vassoio?.setToolTip(`Rob Run Loot · ${nomeTasto()} per i riquadri`);
   vassoio?.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Apri Rob Run Loot', click: mostra }, { label: `Fai lo screenshot (${nomeTasto()})`, click: () => setTimeout(() => daTasto(), 400) },
+    { label: 'Apri Rob Run Loot', click: mostra }, { label: vivo() ? `Accendi o spegni i riquadri (${nomeTasto()})` : `Fai lo screenshot (${nomeTasto()})`, click: () => setTimeout(() => daTasto(), 400) },
     ...(VER.stato === 'pronto' ? [{ label: `Aggiorna alla ${VER.nuova}`, click: installa }] : []),
     { type: 'separator' }, { label: 'Esci', click: () => { esci = true; app.quit(); } },
   ]));
@@ -290,8 +335,9 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(f).toString()).catch(() => new Response('', { status: 404 }));
   });
   crea();
-  win.webContents.on('did-finish-load', gentile); win.webContents.once('did-finish-load', preparaSopra);
-  if (PROVA) { require('./prove/avvia')({ win, app, CAT, aggiorna, registra, scatta, storia, elimina, daTasto, chiudiSopra, istantanea, lenta, anticipa, conferma, annulla, foglio: () => foglio }); return; }
+  win.webContents.on('did-finish-load', gentile); win.webContents.once('did-finish-load', () => { preparaSopra(); if (vivo()) preparaVelo(); });
+  win.webContents.on('did-finish-load', () => { sorveglia.guarda = null; });
+  if (PROVA) { require('./prove/avvia')({ win, app, CAT, aggiorna, registra, scatta, storia, elimina, daTasto, chiudiSopra, istantanea, lenta, anticipa, conferma, annulla, foglio: () => foglio, anticipaVivo, rinuncia, sorveglia, config, velo: () => velo, vivo: () => ({ acceso, riquadri, cartello, fonte, guardia: !!guardia }), fingi: (f) => { gioco = f; } }); return; }
   vassoio = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 32, height: 32, quality: 'best' }));
   vassoio.on('click', mostra); aggiornaVassoio();
   registra(config.tasto); scrivi(CONFIG, config); aggiornamenti();

@@ -176,6 +176,17 @@ body.trascina::after { content: 'Lascia qui lo screenshot'; position: fixed; ins
 .pillola .t { --c: var(--verde); } .pillola .v { --c: var(--rosso); } .pillola .f { --c: var(--forse); }
 .targa { position: fixed; z-index: 5; max-width: 320px; padding: 9px 13px 10px; border-radius: 4px; background: #131415; box-shadow: 0 0 0 2px var(--c), 0 16px 34px -8px #000; pointer-events: none; } .targa b { display: block; font: 700 20px/1.1 var(--titoli); } .targa small { font-size: 12.5px; color: var(--grigio); }
 
+/* ---------- riquadri dal vivo, sopra il gioco (velo.html) ---------- */
+html:has(.velo-gioco), .velo-gioco { background: transparent; } .velo-gioco { --iz: 1; }
+.velo-gioco .b { animation: none; transition: none; border-width: 2.5px; background: color-mix(in srgb, var(--c) 15%, transparent); }
+.velo-gioco .b.altro { background: rgba(12, 13, 14, .3); }
+.cartello { position: fixed; left: 50%; top: 5vh; padding: 9px 22px 11px; border-radius: 3px; background: rgba(19, 20, 21, .94); border-bottom: 3px solid var(--lime); font: 700 21px/1.1 var(--titoli); white-space: nowrap; opacity: 0; transform: translate(-50%, -8px); transition: opacity .15s, transform .15s; } .cartello.su { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- la scelta dei riquadri dal vivo ---------- */
+.patto { position: fixed; inset: 60px 0 0; z-index: 60; display: grid; place-items: center; background: rgba(12, 13, 14, .72); }
+.patto > div { width: min(620px, 92vw); padding: 30px 34px 28px; border-radius: 5px; background: var(--nero); border-bottom: 4px solid var(--lime); box-shadow: 0 30px 80px -20px #000; }
+.patto h2 { font: 800 36px/1.05 var(--titoli); } .patto p { margin-top: 12px; font-size: 14.5px; line-height: 1.5; color: var(--testo); } .patto p.rischio { padding: 12px 15px; border-left: 3px solid var(--giallo); background: rgba(255, 217, 26, .08); } .patto .riga { display: flex; flex-wrap: wrap; gap: 12px; margin: 22px 4px 0; }
+
 /* ---------- casse ---------- */
 #casse { max-width: 1240px; margin: 0 auto; }
 .casse-su { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 4px 16px; } .casse-su .btn { margin-left: auto; }

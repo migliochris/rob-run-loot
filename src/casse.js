@@ -50,6 +50,22 @@ const Casse = (() => {
     if (!x || x.viste.length + x.oggetti.length === prima) return true;
     api.sopra({ id: s.id, vuoto: true }); api.eliminaScatto(s.id); if (intera(x)) finita(); return false;
   }
+  // Riquadri dal vivo: mentre si scorre, ogni schermata ferma arriva qui da sola.
+  function dalVivo(dati, r) {
+    const c = cassa(viva); if (!c) return; if (intera(c)) return finita();
+    const f = Cassa.foto(dati, r, info); if (!f || (f.borsa && !c.borsa)) return; // solo la borsa aperta: si aspetta la cassa
+    // Un oggetto che c'era e ora non si vede: se la sua casella non è vuota è solo coperto (dal mouse, da un riquadro d'aiuto) e resta.
+    const px = (o) => [f.x0 + o.c * f.P, f.y0 + (o.r - f.base) * f.P];
+    if (f.sicura) for (const o of c.oggetti) {
+      if (o.r < f.prima || o.r + o.h - 1 > f.ultima || f.oggetti.some((x) => x.c < o.c + o.w && o.c < x.c + x.w && x.r < o.r + o.h && o.r < x.r + x.h)) continue;
+      const [x, y] = px(o); let pieno = false; for (let i = 0; i < o.w; i++) for (let j = 0; j < o.h; j++) pieno ||= Veloce.moto(dati.data, dati.width, dati.height, x + i * f.P, y + j * f.P, f.P) > .055; if (pieno) f.oggetti.push({ ...o });
+    }
+    const prima = c.viste.length + c.oggetti.length, e = Cassa.unisci(c, f);
+    if (e.esito === 'diversa') { sospesa = f; detto = { tipo: 'no', testo: 'Quello che vedo non combacia con la cassa che stai contando.' }; if (visibile()) disegna(); return; }
+    if (e.esito === 'dove') return; sospesa = null; salva(); scelta = c.id;
+    if (intera(c)) { finita(); return esito('fine', 'Cassa completa!'); }
+    attiva(viva); if (c.viste.length + c.oggetti.length > prima) esito('ok', `${e.nuovi} ${e.nuovi === 1 ? 'oggetto aggiunto' : 'oggetti aggiunti'}.${c.righe ? ` Manca ${manca(c)}.` : ''}`);
+  }
   function finita() { attiva(null); sospesa = null; detto = null; sfoglia = false; if (visibile()) disegna(); }
   // Foto già fatta, incollata o aperta da un file.
   async function daFoto(s) {
@@ -69,7 +85,7 @@ const Casse = (() => {
   function mappa(c) {
     const m = el('div', 'mappa'), ultima = Math.max(-1, ...c.oggetti.map((o) => o.r + o.h - 1)), viste = new Set(c.viste), tutto = intera(c), fine = Math.max(ultima, tutto ? ultima : (c.righe || 1) - 1, 2);
     m.id = 'mappa'; m.style.setProperty('--file', fine + 1);
-    if (!tutto) for (const [a, b] of Cassa.buchi(c)) { const d = el('div', 'ignota', b - a > 0 ? 'Non ancora fotografata' : ''); d.style.setProperty('--r', a); d.style.setProperty('--h', b - a + 1); m.append(d); }
+    if (!tutto) for (const [a, b] of Cassa.buchi(c)) { const d = el('div', 'ignota', b - a > 0 ? 'Non ancora vista' : ''); d.style.setProperty('--r', a); d.style.setProperty('--h', b - a + 1); m.append(d); }
     c.oggetti.forEach((o, i) => {
       const v = !o.id || !o.certo ? 'dubbio' : verdetto(o.id).v, d = el('button', `ogg ${v}`), p = PER.get(o.id); d.dataset.id = o.id || '';
       for (const [k, x] of [['--c0', o.c], ['--r', o.r], ['--w', o.w], ['--h', o.h]]) d.style.setProperty(k, x); d.style.setProperty('--rar', p?.colore || '#888');
@@ -127,7 +143,7 @@ const Casse = (() => {
   }
   function acquisizione(c) {
     const d = el('div', 'acq'), t = el('div', 'acq-t'), tasto = nomeDi(S.config.tasto);
-    t.append(el('b', '', c.foto ? 'Continua a scorrere' : 'Apri la cassa nel gioco'), el('p', '', c.foto ? `Scorri un po' più in giù e ripremi ${tasto}. L'ordine non conta.` : `Premi ${tasto}, scorri e ripremilo, fino in fondo. Senti un suono per ogni foto aggiunta. Se una foto non aggiunge niente vedi i riquadri come sempre, e a cassa completa si chiude da sola.`));
+    t.append(el('b', '', c.foto ? 'Continua a scorrere' : 'Apri la cassa nel gioco'), el('p', '', S.config.vivo === true ? 'Scorri fino in fondo fermandoti un attimo a ogni schermata: conto da solo, l\'ordine non importa. Senti un suono quando aggiungo qualcosa.' : c.foto ? `Scorri un po' più in giù e ripremi ${tasto}. L'ordine non conta.` : `Premi ${tasto}, scorri e ripremilo, fino in fondo. Senti un suono per ogni foto aggiunta. Se una foto non aggiunge niente vedi i riquadri come sempre, e a cassa completa si chiude da sola.`));
     if (detto) t.append(el('p', `detto ${detto.tipo}`, detto.testo));
     if (sospesa) {
       const r = el('div', 'riga'), f = sospesa, metti = (x) => { Cassa.unisci(x, f); sospesa = null; detto = { tipo: 'ok', testo: `${x.oggetti.length} oggetti aggiunti.` }; salva(); disegna(); };
@@ -147,15 +163,15 @@ const Casse = (() => {
     const alto = $('#p-casse').scrollTop, c = scelta === 'tutte' ? null : cassa(), quali = c ? [c] : tutte;
     if (!lista().length) {
       const v = el('div', 'vuoto'), r = el('div', 'riga'); r.append(btn('Nuova cassa', () => { nuova(); disegna(); }, 'btn nero'), btn('Usa foto già fatte', () => { nuova(); sfoglia = true; disegna(); }));
-      v.append(el('h1', '', 'Conta una cassa intera'), el('p', '', 'Fai qualche foto scorrendo dall\'alto in basso: le unisco e ti dico quali collection hai pronte, quanto valgono e cosa ti manca.'), r); p.replaceChildren(v); return;
+      v.append(el('h1', '', 'Conta una cassa intera'), el('p', '', `${S.config.vivo === true ? 'Scorri la cassa dall\'alto in basso: la conto mentre scorri' : 'Fai qualche foto scorrendo dall\'alto in basso: le unisco'} e ti dico quali collection hai pronte, quanto valgono e cosa ti manca.`), r); p.replaceChildren(v); return;
     }
     const su = el('div', 'casse-su'), chip = (id, t, s) => { const b = btn(t, () => { scelta = id; sicuro = null; disegna(); }, `chip${scelta === id ? ' on' : ''}`); if (s) b.append(el('small', '', s)); return b; };
     su.append(...(tutte.length > 1 ? [chip('tutte', 'Tutte insieme')] : []), ...lista().map((x) => chip(x.id, x.nome, x.id === viva ? 'in corso' : '')), btn('Nuova cassa', () => { if (cassa(viva) && !cassa(viva).foto) scelta = viva; else nuova(); disegna(); }, 'btn'));
     const fuori = [su];
     if (c) {
       const h = el('div', 'cassa-h'), n = el('input', 'nome'); n.value = c.nome; n.maxLength = 40; n.setAttribute('aria-label', 'Nome della cassa'); n.onchange = () => { c.nome = n.value.trim() || c.nome; salva(); disegna(); }; n.onkeydown = (e) => { if (e.key === 'Enter') n.blur(); };
-      const d = el('div', 'dati'); d.append(n, el('small', '', c.foto ? `${c.foto} foto · ${quando(c.quando)}${intera(c) ? ' · completa' : c.righe ? ` · manca ${manca(c)}` : ''}` : 'ancora nessuna foto')); h.append(d);
-      if (viva !== c.id) h.append(btn(intera(c) ? 'Aggiungi foto' : 'Continua', () => { sospesa = null; detto = null; attiva(c.id); disegna(); }));
+      const d = el('div', 'dati'); d.append(n, el('small', '', c.foto ? `${S.config.vivo === true ? '' : `${c.foto} foto · `}${quando(c.quando)}${intera(c) ? ' · completa' : c.righe ? ` · manca ${manca(c)}` : ''}` : 'ancora vuota')); h.append(d);
+      if (viva !== c.id) h.append(btn(intera(c) ? 'Riprendi' : 'Continua', () => { sospesa = null; detto = null; attiva(c.id); disegna(); }));
       if (c.foto) h.append(conferma(`rifai${c.id}`, 'Rifai da capo', () => { Object.assign(c, { ...Cassa.nuova(c.id, c.nome), creata: c.creata }); delete c.borsa; sospesa = null; detto = null; attiva(c.id); salva(); disegna(); }));
       h.append(conferma(`via${c.id}`, 'Elimina', () => { togli(c); disegna(); })); fuori.push(h);
       if (viva === c.id) fuori.push(acquisizione(c));
@@ -179,5 +195,5 @@ const Casse = (() => {
     if (o.id && o.soldi == null) { const r = el('div', 'quanti'), n = el('b', '', `×${o.q}`), piu = (d) => () => { o.q = Math.max(1, o.q + d); n.textContent = `×${o.q}`; fatto(); }; r.append(el('span', '', 'Quantità'), btn('−', piu(-1), ''), n, btn('+', piu(1), '')); r.querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-label', k ? 'Uno in più' : 'Uno in meno')); r.onclick = (x) => x.stopPropagation(); m.append(r); }
     m.append(inp, ris, btn('Togli dalla cassa', () => { c.oggetti.splice(c.oggetti.indexOf(o), 1); chiudiMenu(); salva(); disegna(); }, '')); m.hidden = false; posiziona();
   }
-  return { disegna, arriva, daFoto, visibile, get viva() { return viva; }, prova: { nuova, aggiungi, scegli: (id) => { scelta = id; disegna(); }, vista: (v) => { vista = v; disegna(); }, finisci: () => { attiva(null); detto = null; disegna(); } } };
+  return { disegna, arriva, dalVivo, daFoto, visibile, get viva() { return viva; }, prova: { nuova, aggiungi, scegli: (id) => { scelta = id; disegna(); }, vista: (v) => { vista = v; disegna(); }, finisci: () => { attiva(null); detto = null; disegna(); } } };
 })();

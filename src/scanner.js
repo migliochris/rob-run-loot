@@ -13,7 +13,7 @@
     const w = new Worker('lavoro.js'), attesa = new Map(); let n = 0;
     w.onmessage = ({ data }) => { const p = attesa.get(data.n); attesa.delete(data.n); if (data.errore) p.no(new Error(data.errore)); else p.si(data.r); };
     w.onerror = (e) => { for (const p of attesa.values()) p.no(new Error(e.message)); attesa.clear(); };
-    return { fai: (cosa, dati, passa) => new Promise((si, no) => { attesa.set(++n, { si, no }); w.postMessage({ n, cosa, dati }, passa || []); }), ferma: () => w.postMessage({ n: 0, cosa: 'ferma' }), chiudi: () => w.terminate() };
+    return { fai: (cosa, dati, passa) => new Promise((si, no) => { attesa.set(++n, { si, no }); w.postMessage({ n, cosa, dati }, passa || []); }), ferma: () => w.postMessage({ n: 0, cosa: 'ferma' }), chiudi: () => { w.terminate(); for (const p of attesa.values()) p.no(new Error('fermato')); attesa.clear(); } };
   }
 
   // oggetti = [{ id, icona }]; extra = [{ id, url }] immagini prese dal gioco (imparate, o diverse da quelle del sito)
@@ -316,9 +316,10 @@
       q.zone = tutte.filter((z, n) => { if (z.niente) return false; z.svelta = true; const v = (noti[n] || []).map((z) => visti.get(`${n}:${Math.round(z.x)},${Math.round(z.y)}`)); if (!v.length || v.some((o) => !o)) return true; q.sicuri.push(...v.flat()); return false; });
     }
     const r = await Veloce.tutto(q, esegui, contorno), g = Veloce.giudizio(r, tutte);
-    return r.some((v) => v.id) && g.n > 0 ? { r, P: ps[0].P, ps } : null;
+    return r.some((v) => v.id) && g.n > 0 ? { r, P: ps[0].P, ps: q.pannelli } : null;
   }
-  async function veloce({ data, width: W, height: H, rgba: gia }, nota, avanza, ampia, anticipo) {
+  // Gli attrezzi per leggere una foto: la dà ai worker e divide il lavoro tra loro.
+  function banco({ data, width: W, height: H, rgba: gia }) {
     const t0 = performance.now(), rgba = gia || memoria(data.length); if (!gia) new Uint8Array(rgba).set(data);
     for (const w of squadra) w.fai('foto', { rgba, W, H }); // i messaggi arrivano in ordine: non serve aspettare
     // Le caselle grandi per prime, e chi finisce prende le prossime: nessuno resta ad aspettare.
@@ -326,17 +327,24 @@
       const area = (e) => { const z = e.z || e; return z.w * z.h; }, ord = lista.map((_e, i) => i).sort((a, b) => area(lista[b]) - area(lista[a])), out = new Array(lista.length), n = Math.max(1, Math.floor(lista.length / QUANTI / (nome === 'memoria' ? 2 : 5))); let k = 0;
       await Promise.all(squadra.map(async (w) => { while (k < ord.length && !fermato) { const q = ord.slice(k, k += n), r = await w.fai('caselle', { nome, lista: q.map((i) => lista[i]) }); q.forEach((i, j) => { out[i] = r[j]; }); } })); controlla(); return out;
     };
-    const prova = async (q) => (q.zone.length ? Veloce.tutto(q, esegui, (z) => Veloce.contorno(data, W, H, z)) : []);
-    const esito = (lista, passo, sicuro) => {
+    const esito = (lista, passo, sicuro, ps) => {
       const uguali = (v) => lista.filter((c) => c.id === v.id && c.s >= CERTO).length;
       return {
-        w: W, h: H, scala: passo / CELLA, misurata: sicuro && lista.filter((v) => v.id).length >= 3, ms: Math.round(performance.now() - t0), veloce: true,
+        w: W, h: H, scala: passo / CELLA, pannelli: ps, misurata: sicuro && lista.filter((v) => v.id).length >= 3, ms: Math.round(performance.now() - t0), veloce: true,
         trovati: lista.map((v) => ({ id: v.id && v.id.split('~')[0], x: v.x, y: v.y, w: v.w, h: v.h, s: +v.s.toFixed(3), certo: !!v.id && (v.s >= CERTO || (v.s >= .74 && uguali(v) >= 2)), cella: v.cella })).sort((a, b) => a.y - b.y || a.x - b.x),
       };
     };
+    return { esegui, esito, contorno: (z) => Veloce.contorno(data, W, H, z) };
+  }
+  // Solo a memoria, per i riquadri dal vivo: 20-100 ms. null = qui l'inventario non c'è (o non l'ho mai visto a questa misura).
+  async function svelta(im, nota) {
+    await pronto; fermato = false; const b = banco(im), a = await riprendi(im.width, im.height, nota, b.esegui, b.contorno); return a && b.esito(a.r, a.P, false, a.ps);
+  }
+  async function veloce(im, nota, avanza, ampia, anticipo) {
+    const { data, width: W, height: H } = im, { esegui, esito, contorno } = banco(im), prova = async (q) => (q.zone.length ? Veloce.tutto(q, esegui, contorno) : []);
     // Prima si prova a memoria e si mostra subito; poi, con calma, si rilegge tutto da zero e se qualcosa non torna si corregge.
     let subito = null;
-    if (!ampia && anticipo) { const a = await riprendi(W, H, nota, esegui, (z) => Veloce.contorno(data, W, H, z)); if (a) { subito = esito(a.r, a.P, false); anticipo(subito); await pausa(120); controlla(); } }
+    if (!ampia && anticipo) { const a = await riprendi(W, H, nota, esegui, contorno); if (a) { subito = esito(a.r, a.P, false, a.ps); anticipo(subito); await pausa(120); controlla(); } }
     // Il gioco misura le caselle un po' sulla larghezza e un po' sull'altezza (70/30, visto a 16:9 e 4:3); le altre sono riserve.
     // Un'immagine non larga può essere uno schermo 4:3 ma anche un ritaglio, che viene da uno schermo qualunque.
     const intero = !ampia || W / H > 1.5, alte = [(W * 9 / 16) ** .7 * H ** .3, H, W * 9 / 16, ...(intero ? [] : [1440, 1080, 2160])], passi = [...new Set([...(nota ? [nota] : []), ...alte.map((h) => SCALA_1440 * h / 1440)].map((s) => +(s * CELLA).toFixed(1)))];
@@ -368,12 +376,14 @@
       segnaViste(zone.map((z, i) => ({ t: tipo(z), id: buoni[i]?.id || null, s: buoni[i]?.s || 0, imp: imp[i] })));
     }
     if (ok && !ampia) ricordi.set(`${W}x${H}`, { pannelli, trovati: trovati.filter((v) => v.id) });
-    const fine = esito(trovati, ok ? P : (nota || SCALA_1440 * H / 1440) * CELLA, ok); if (subito) { fine.uguale = firma(fine) === firma(subito); fine.intero = fine.ms; fine.ms = subito.ms; }
+    const fine = esito(trovati, ok ? P : (nota || SCALA_1440 * H / 1440) * CELLA, ok, ok ? pannelli : []); if (subito) { fine.uguale = firma(fine) === firma(subito); fine.intero = fine.ms; fine.ms = subito.ms; }
     return fine;
   }
 
   // ampia: prova tutte le grandezze possibili (immagini importate); per lo schermo intero la grandezza si sa già.
   // immagine: ImageData. nota: scala già conosciuta per questa risoluzione (o null).
+  // Una lettura alla volta: i worker tengono una foto sola.
+  let fila = Promise.resolve(); const infila = (fn) => (...a) => { const r = fila.then(() => fn(...a)); fila = r.catch(() => {}); return r; };
   async function scansiona(immagine, nota, avanza, ampia = true, anticipo = null) {
     await pronto; fermato = false;
     const svelta = await veloce(immagine, nota, avanza, ampia, anticipo); if (svelta) return svelta;
@@ -414,5 +424,5 @@
       trovati: [...ok, ...ignoti].map((v) => ({ id: v.id && v.id.split('~')[0], x: v.x, y: v.y, w: v.w, h: v.h, s: +v.s.toFixed(3), certo: sicuro(v), cella: v.cella || null })).sort((a, b) => a.y - b.y || a.x - b.x),
     };
   }
-  window.Scanner = { spia: null, ferma, carica, scansiona, memoria, QUANTI };
+  window.Scanner = { spia: null, ferma, carica, scansiona: infila(scansiona), svelta: infila(svelta), daCapo: () => cercate.clear(), memoria, QUANTI };
 })();
