@@ -20,7 +20,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Build e pubblicazione
+      - name: Build
+        run: npx electron-builder --win --publish never
+      # Una sola Release, visibile solo quando i file ci sono tutti (electron-builder da solo a volte ne crea due).
+      - name: Pubblicazione
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.exe dist/*.exe.blockmap dist/latest.yml --title "${GITHUB_REF_NAME#v}" --notes "Scarica il file .exe qui sotto. Chi ha già l'app può premere Aggiorna." --latest
