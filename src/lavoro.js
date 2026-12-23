@@ -1,23 +1,36 @@
 // Worker: ognuno tiene una parte delle icone e le cerca nello screenshot.
-importScripts('motore.js');
-const M = self.Motore;
-let icone = [];                 // { id, img }
+importScripts('motore.js', 'veloce.js');
+const M = self.Motore, V = self.Veloce;
+let icone = [];                 // { id, img() }: la parte di questo worker, per la lettura completa
 let schermo = null, fine = null, scalaFine = 0;
 const modFine = new Map();      // id -> { scala, mod }
 
-async function carica({ elenco }) {
-  icone = []; modFine.clear();
-  const cv = new OffscreenCanvas(8, 8), cx = cv.getContext('2d', { willReadFrequently: true });
-  for (const { id, url } of elenco) {
+// Ogni worker decodifica una parte delle icone; poi tutti ricevono lo stesso blocco di memoria con tutte quante.
+async function decodifica({ elenco }) {
+  const cv = new OffscreenCanvas(8, 8), cx = cv.getContext('2d', { willReadFrequently: true }), out = [];
+  for (const { id, url, gruppo } of elenco) {
     try {
       const bmp = await createImageBitmap(await (await fetch(url)).blob(), { premultiplyAlpha: 'none' });
       cv.width = bmp.width; cv.height = bmp.height; cx.drawImage(bmp, 0, 0);
-      icone.push({ id, img: M.daIcona(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height) });
+      out.push({ id, gruppo, w: cv.width, h: cv.height, d: cx.getImageData(0, 0, cv.width, cv.height).data });
       bmp.close();
     } catch { /* icona mancante o rovinata: si salta */ }
   }
-  return icone.length;
+  return out;
 }
+let pronte = [], foto = null;
+function carica({ mem, indice, parte, parti }) {
+  modFine.clear(); const u = new Uint8Array(mem), tutte = indice.map(({ id, gruppo, w, h, da }) => ({ id, gruppo, w, h, img: () => M.daIcona(u.subarray(da, da + w * h * 4), w, h) }));
+  pronte = V.prepara(tutte); icone = tutte.filter((_, i) => i % parti === parte); return tutte.length;
+}
+// Lettura veloce: la foto (rgba) è condivisa; un worker cerca la griglia, tutti leggono le caselle.
+const veloci = {
+  decodifica, carica,
+  foto: ({ rgba, W, H }) => { foto = { d: new Uint8Array(rgba), W, H }; return true; },
+  zone: ({ passo }) => V.zone(foto.d, foto.W, foto.H, [passo], false),
+  misura: ({ parte, parti }) => { const p = V.griglie(foto.d, foto.W, foto.H, [], true, parte, parti); return { f: p.f || 0, passo: p[0] ? p[0].P : 0 }; },
+  caselle: ({ nome, lista }) => lista.map((e) => V.LAVORI[nome](foto.d, foto.W, foto.H, e, pronte)),
+};
 
 // Passaggio grezzo. Coordinate restituite: centro dell'icona in pixel dello screenshot.
 let ferma = false;
@@ -28,7 +41,7 @@ async function grezzo({ scala, soglia, massimo, una = 1, solo }) {
   for (let i = 0, n = 0; i < icone.length; i += una) {
     if (++n % 12 === 0) { await respiro(); if (ferma) return []; }
     if (solo && !solo.some((p) => icone[i].id.startsWith(p))) continue;
-    const mod = M.modello(icone[i].img, g.lato);
+    const mod = M.modello(icone[i].img(), g.lato);
     if (!mod) continue;
     // Catenine, orecchini, chiavi: in piccolo si vede quasi solo lo sfondo, quindi soglia più bassa e posti riservati (scanner.js).
     const sottile = mod.n / (mod.w * mod.h) < .36;
@@ -44,7 +57,7 @@ function rifinisci({ scala, candidati, ritocco = 1, raggio = 4 }) {
   const per = new Map(icone.map((i) => [i.id, i]));
   return candidati.map((c) => {
     let m = modFine.get(c.id);
-    if (!m || m.ritocco !== ritocco) { m = { ritocco, mod: M.modello(per.get(c.id).img, M.LATO_FINE * ritocco) }; modFine.set(c.id, m); }
+    if (!m || m.ritocco !== ritocco) { m = { ritocco, mod: M.modello(per.get(c.id).img(), M.LATO_FINE * ritocco) }; modFine.set(c.id, m); }
     const r = M.affina(fine, m.mod, c.cx * k, c.cy * k, raggio);
     return { id: c.id, s: r.s, x: r.x / k, y: r.y / k, w: m.mod.w / k, h: m.mod.h / k };
   });
@@ -54,7 +67,7 @@ self.onmessage = async ({ data: { n, cosa, dati } }) => {
   try {
     let r;
     if (cosa === 'ferma') { ferma = true; return; }
-    if (cosa === 'carica') r = await carica(dati);
+    if (veloci[cosa]) r = await veloci[cosa](dati);
     else if (cosa === 'schermo') { ferma = false; schermo = { w: dati.w, h: dati.h, n: 3, d: dati.d }; fine = null; r = true; }
     else if (cosa === 'grezzo') r = await grezzo(dati);
     else if (cosa === 'rifinisci') r = rifinisci(dati);

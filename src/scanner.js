@@ -1,10 +1,12 @@
 // Coordina i worker: trova la grandezza delle icone (solo la prima volta per ogni risoluzione) e poi gli oggetti.
 (() => {
   // Pochi thread apposta: di solito il gioco è aperto e non deve scattare (main.js abbassa anche la priorità).
-  const QUANTI = window.THREAD || Math.min(6, Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) * .4)));
+  const QUANTI = window.THREAD || Math.min(6, Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) * .5)));
   const CERTO = .78, FORSE = .72;
   const CELLA = 151.2;            // passo della griglia dell'inventario, in pixel dell'icona originale
   const SCALA_1440 = .6698;       // grandezza delle icone misurata sul gioco vero a 1440p (cresce con l'altezza dello schermo)
+  // Memoria condivisa tra i worker, così foto e icone non si copiano; se non c'è, una copia a testa.
+  const memoria = (n) => (typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(n) : new ArrayBuffer(n));
   let squadra = [], dove = new Map(), pronto = null;
 
   function nuovoWorker() {
@@ -20,10 +22,14 @@
       armi = new Set(oggetti.filter((o) => o.gruppo === 'weapons').map((o) => o.id)); squadra.forEach((w) => w.chiudi());
       squadra = Array.from({ length: QUANTI }, nuovoWorker); dove = new Map();
       const parti = squadra.map(() => []);
-      oggetti.filter((o) => !o.gemelli || o.gemelli[0] === o.id).forEach((o, i) => { parti[i % QUANTI].push({ id: o.id, url: o.icona }); dove.set(o.id, i % QUANTI); });
-      extra.forEach((o, i) => { const id = `${o.id}~${i}`; parti[i % QUANTI].push({ id, url: o.url }); dove.set(id, i % QUANTI); });
-      const k = await Promise.all(squadra.map((w, i) => w.fai('carica', { elenco: parti[i] })));
-      return k.reduce((a, b) => a + b, 0);
+      oggetti.filter((o) => !o.gemelli || o.gemelli[0] === o.id).forEach((o, i) => { parti[i % QUANTI].push({ id: o.id, url: o.icona, gruppo: o.gruppo }); });
+      const gruppi = new Map(oggetti.map((o) => [o.id, o.gruppo]));
+      extra.forEach((o, i) => parti[i % QUANTI].push({ id: `${o.id}~${i}`, url: o.url, gruppo: gruppi.get(o.id) }));
+      const tutte = (await Promise.all(squadra.map((w, i) => w.fai('decodifica', { elenco: parti[i] })))).flat();
+      let da = 0; const indice = tutte.map(({ id, gruppo, w, h }) => { const v = { id, gruppo, w, h, da }; da += w * h * 4; return v; }), mem = memoria(da), u = new Uint8Array(mem);
+      tutte.forEach((t, i) => { u.set(t.d, indice[i].da); dove.set(t.id, i % QUANTI); });
+      const k = await Promise.all(squadra.map((w, i) => w.fai('carica', { mem, indice, parte: i, parti: QUANTI })));
+      return k[0];
     })();
     return pronto;
   }
@@ -283,10 +289,37 @@
   // Con pochi oggetti la misura balla dell'1%: se cade accanto a una grandezza che il gioco usa davvero, è quella.
   const vicina = (scala, H) => [H, 1440, 1080, 2160, H * 4 / 3].map((h) => SCALA_1440 * h / 1440).find((c) => Math.abs(scala / c - 1) < .012) || scala;
 
+  // ---------- lettura veloce ----------
+  // Trova la griglia e legge solo le caselle piene (veloce.js). null = qui non ci riesco, serve la lettura completa.
+  const cercate = new Map();
+  async function veloce({ data, width: W, height: H }, nota, avanza, ampia) {
+    const t0 = performance.now(), rgba = memoria(data.length); new Uint8Array(rgba).set(data);
+    await Promise.all(squadra.map((w) => w.fai('foto', { rgba, W, H }))); controlla();
+    const esegui = async (nome, lista) => { const parti = squadra.map(() => []); lista.forEach((e, i) => parti[i % QUANTI].push(e)); const r = (await Promise.all(squadra.map((w, i) => (parti[i].length ? w.fai('caselle', { nome, lista: parti[i] }) : [])))).flat(); controlla(); return r; };
+    const prova = async (q) => (q.zone.length ? Veloce.tutto(q, esegui, (z) => Veloce.contorno(data, W, H, z)) : []);
+    // La grandezza segue l'altezza dello schermo (o la larghezza, su quelli alti); un ritaglio può venire da qualunque schermo.
+    const intero = !ampia || W / H > 1.5, passi = [...new Set([...(nota ? [nota] : []), ...(intero ? [H, W * 9 / 16] : [1440, 1080, 2160, H]).map((h) => SCALA_1440 * h / 1440)].map((s) => +(s * CELLA).toFixed(2)))];
+    let trovati = [], P = 0;
+    const provaPassi = async (lista) => { const q = await Promise.all(lista.map((passo, i) => squadra[i % QUANTI].fai('zone', { passo }))); controlla(); for (const [i, z] of q.entries()) { const r = await prova(z); if (r.some((v) => v.id)) { trovati = r; P = z.pannelli[0].P || lista[i]; return true; } } return false; };
+    let ok = await provaPassi(nota ? passi.slice(0, 1) : passi); if (!ok && nota && passi.length > 1) ok = await provaPassi(passi.slice(1));
+    const misura = `${W}x${H}`, volte = cercate.get(misura) || 0; // due tentativi a vuoto bastano: vuol dire che l'inventario è chiuso
+    if (!ok && !nota && intero && volte < 2) { // schermo mai visto: si provano tutte le grandezze, una volta sola
+      avanza?.(.4, 'Prima volta con questo schermo: misuro le caselle…');
+      const m = (await Promise.all(squadra.map((w, i) => w.fai('misura', { parte: i, parti: QUANTI })))).sort((a, b) => b.f - a.f)[0]; controlla(); if (m.passo) ok = await provaPassi([m.passo]); if (!ok) cercate.set(misura, volte + 1);
+    }
+    if (!ok && ampia) return null;
+    const uguali = (v) => trovati.filter((c) => c.id === v.id && c.s >= CERTO).length;
+    return {
+      w: W, h: H, scala: ok ? P / CELLA : nota || SCALA_1440 * H / 1440, misurata: ok && trovati.filter((v) => v.id).length >= 3, ms: Math.round(performance.now() - t0), veloce: true,
+      trovati: trovati.map((v) => ({ id: v.id && v.id.split('~')[0], x: v.x, y: v.y, w: v.w, h: v.h, s: +v.s.toFixed(3), certo: !!v.id && (v.s >= CERTO || (v.s >= .74 && uguali(v) >= 2)), cella: v.cella })).sort((a, b) => a.y - b.y || a.x - b.x),
+    };
+  }
+
   // ampia: prova tutte le grandezze possibili (immagini importate); per lo schermo intero la grandezza si sa già.
   // immagine: ImageData. nota: scala già conosciuta per questa risoluzione (o null).
   async function scansiona(immagine, nota, avanza, ampia = true) {
     await pronto; fermato = false;
+    const svelta = await veloce(immagine, nota, avanza, ampia); if (svelta) return svelta;
     const t0 = performance.now(), { width: W, height: H } = immagine;
     const s = Motore.daSchermo(immagine.data, W, H);
     await Promise.all(squadra.map((w) => { const d = s.d.slice(); return w.fai('schermo', { w: W, h: H, d }, [d.buffer]); }));

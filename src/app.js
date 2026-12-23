@@ -162,11 +162,19 @@ async function apri(s) {
   const mio = ++giro; aperto = s; filtro = null; chiudiMenu(); vai('scan');
   if (!S.storia.includes(s)) S.storia.unshift(s);
   S.storia = S.storia.slice(0, 20);
+  // Foto appena fatta: si legge subito dai pixel, senza aspettare che l'immagine compaia nell'app.
+  const subito = !s.r && s.schermo && s.w ? leggi(s) : null;
   const im = $('#scatto'); im.src = `/scatti/${s.id}.png`; $('#lavoro').hidden = !!s.r; document.body.classList.toggle('scansiona', !s.r);
   try { await im.decode(); } catch { if (mio === giro) { avviso('Questa immagine non si apre più.', true); $('#lavoro').hidden = true; document.body.classList.remove('scansiona'); } return; }
   if (mio !== giro) return;
   s.w = im.naturalWidth; s.h = im.naturalHeight; disegna(); inquadra(true);
-  if (!s.r) await leggi(s, im);
+  if (subito) await subito; else if (!s.r) await leggi(s, im);
+}
+async function pixel(s, im) {
+  const b = im ? null : await api.pixel(s.id);
+  if (b && b.length === s.w * s.h * 4) { const d = new Uint8ClampedArray(b.length), da = new Uint32Array(b.buffer, b.byteOffset, b.length / 4), a = new Uint32Array(d.buffer); for (let i = 0; i < da.length; i++) { const v = da[i]; a[i] = 0xff000000 | (v & 0xff00) | ((v & 0xff) << 16) | ((v >>> 16) & 0xff); } return { data: d, width: s.w, height: s.h }; }
+  if (!im) { im = new Image(); im.src = `/scatti/${s.id}.png`; await im.decode(); }
+  const cv = new OffscreenCanvas(s.w, s.h), c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0); return c.getImageData(0, 0, s.w, s.h);
 }
 let coda = Promise.resolve();
 const leggi = (s, im) => (coda = coda.then(async () => {
@@ -175,11 +183,10 @@ const leggi = (s, im) => (coda = coda.then(async () => {
   const avanza = (p, t) => { if (aperto === s) { $('#lav-barra').style.width = `${Math.round(p * 100)}%`; $('#lav-testo').textContent = t; } };
   avanza(.1, 'Cerco gli oggetti…');
   try {
-    const cv = new OffscreenCanvas(s.w, s.h), c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0);
-    const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(c.getImageData(0, 0, s.w, s.h), S.config.scale[chiave] || null, avanza, !s.schermo || !!S.rimisura); S.rimisura = false;
-    s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala }; api.salvaRisultato(s.id, s.r);
+    const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(await pixel(s, im), S.config.scale[chiave] || null, avanza, !s.schermo || !!S.rimisura); S.rimisura = false;
+    s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala }; sulloSchermo(s); api.salvaRisultato(s.id, s.r);
     if (r.misurata) await salva({ scale: { ...S.config.scale, [chiave]: r.scala } });
-    sulloSchermo(s); if (aperto === s) { disegna(); inquadra(); if (S.config.suono) suona(); }
+    if (aperto === s) { disegna(); inquadra(); if (S.config.suono) suona(); }
   } catch (e) {
     if (e.message === 'fermato') { if (aperto === s) { aperto = null; document.body.classList.remove('scansiona'); disegna(); } return; } // tolto dallo schermo prima della fine: resta nella storia, si rilegge aprendolo
     sulloSchermo(s, 'Non sono riuscito a leggere lo schermo'); avviso(`Non riesco a leggere lo screenshot: ${e.message}`, true); }

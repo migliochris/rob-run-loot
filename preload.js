@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   config: (d) => ipcRenderer.invoke('config', d),
   tasto: (t) => ipcRenderer.invoke('tasto', t),
   scatta: () => ipcRenderer.invoke('scatta'),
+  pixel: (id) => ipcRenderer.invoke('pixel', id), suFoto: su('foto'),
   importa: (buf) => ipcRenderer.invoke('importa', buf),
   apriFile: () => ipcRenderer.invoke('apriFile'),
   salvaRisultato: (id, r) => ipcRenderer.invoke('salvaRisultato', id, r),

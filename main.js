@@ -12,6 +12,7 @@ const ROOT = __dirname, PROVA = !app.isPackaged && !!process.env.RRL_PROVA;
 if (process.env.RRL_DATI) app.setPath('userData', path.resolve(process.env.RRL_DATI));
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.setAppUserModelId('com.robrunloot.app');
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer'); // foto e icone condivise tra i worker senza copiarle
 protocol.registerSchemesAsPrivileged([{ scheme: 'loot', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const DATI = path.join(app.getPath('userData'), 'dati'), SCATTI = path.join(DATI, 'scatti'), CONFIG = path.join(DATI, 'config.json'), IMPARATE = path.join(DATI, 'imparate'), EXTRA = path.join(ROOT, 'assets', 'extra');
@@ -33,9 +34,11 @@ function storia() {
     return { id, quando: +id, r };
   });
 }
-function elimina(id) { for (const e of ['png', 'json']) fs.rmSync(path.join(SCATTI, `${id}.${e}`), { force: true }); }
-function salva(png) {
-  const id = String(Date.now());
+// Foto appena fatte: stanno in memoria (e si vedono subito), il PNG si scrive con calma dopo, quando non serve più fretta.
+const fresche = new Map();
+function riponi(id) { const f = fresche.get(id); if (!f) return; fresche.delete(id); try { salva(f.img.toPNG(), id); } catch { /* disco pieno: si perde solo dalla storia */ } }
+function elimina(id) { fresche.delete(id); for (const e of ['png', 'json']) fs.rmSync(path.join(SCATTI, `${id}.${e}`), { force: true }); }
+function salva(png, id = String(Date.now())) {
   fs.writeFileSync(path.join(SCATTI, `${id}.png`), png);
   storia().slice(MAX_SCATTI).forEach((s) => elimina(s.id));
   return { id, quando: +id, r: null };
@@ -54,7 +57,8 @@ async function scatta() {
     const b = f.thumbnail.resize({ width: 32, height: 18 }).toBitmap(); let luce = 0;
     for (let i = 0; i < b.length; i++) if (i % 4 !== 3) luce = Math.max(luce, b[i]);
     if (luce < 6) throw new Error('Lo screenshot è tutto nero: metti il gioco in «finestra senza bordi» nelle impostazioni video, oppure usa Win+Stamp e incolla qui con Ctrl+V.');
-    const s = salva(f.thumbnail.toPNG()); s.schermo = true; display = d;
+    const img = f.thumbnail, id = String(Date.now()), m = img.getSize(1), s = { id, quando: +id, r: null, schermo: true, w: m.width, h: m.height };
+    fresche.set(id, { img, jpg: img.toJPEG(95) }); setTimeout(riponi, 2500, id); display = d;
     manda('scatto', s);
     return s;
   } catch (e) { manda('errore', e.message); return null; } finally { scattando = false; }
@@ -62,15 +66,21 @@ async function scatta() {
 // ---------- riquadri sullo schermo ----------
 // Una finestra normale, opaca e a schermo intero con la foto appena fatta: come lo Strumento di cattura di Windows.
 // Non è trasparente, non resta sopra il gioco mentre si gioca e si chiude con lo stesso tasto, con Esc o cambiando finestra.
-let foglio = null, torna = false;
-function chiudiSopra() { const f = foglio; foglio = null; if (f && !f.esito) manda('ferma'); if (f && !f.isDestroyed()) f.destroy(); if (torna) { torna = false; win?.showInactive(); } }
-function apriSopra(s) {
-  const f = foglio = new BrowserWindow({ ...display.bounds, frame: false, show: false, resizable: false, thickFrame: false, backgroundColor: '#000000', title: 'Rob Run Loot', icon: path.join(ROOT, 'assets', 'icon.png'), webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: true } });
-  f.setMenu(null); f.esito = null; f.scatto = s.id;
+// La prossima finestra si prepara prima, nascosta e vuota: così al tasto compare subito.
+let foglio = null, scorta = null, torna = false;
+function chiudiSopra() { const f = foglio; foglio = null; if (f && !f.esito) manda('ferma'); if (f && !f.isDestroyed()) f.destroy(); if (f) setTimeout(preparaSopra, 50); if (torna) { torna = false; win?.showInactive(); } }
+function preparaSopra() {
+  if (esci || !config.sopra || (scorta && !scorta.isDestroyed())) return;
+  const f = scorta = new BrowserWindow({ ...screen.getPrimaryDisplay().bounds, frame: false, show: false, resizable: false, thickFrame: false, backgroundColor: '#000000', title: 'Rob Run Loot', icon: path.join(ROOT, 'assets', 'icon.png'), webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  f.setMenu(null); f.esito = null; f.scatto = null;
   f.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); f.webContents.on('will-navigate', (e) => e.preventDefault());
   f.on('blur', () => { if (foglio === f && !PROVA) chiudiSopra(); });
-  f.on('closed', () => { if (foglio === f) foglio = null; });
-  f.loadURL(`loot://app/src/schermo.html?id=${s.id}&tasto=${encodeURIComponent(config.tasto.replace('Control', 'Ctrl'))}`);
+  f.on('closed', () => { if (foglio === f) foglio = null; if (scorta === f) scorta = null; });
+  f.carica = f.loadURL('loot://app/src/schermo.html').catch(() => {});
+}
+function apriSopra(s) {
+  preparaSopra(); const f = foglio = scorta; scorta = null; f.scatto = s.id; f.setBounds(display.bounds);
+  f.carica.then(() => { if (foglio === f) f.webContents.send('foto', { id: s.id, tasto: config.tasto.replace('Control', 'Ctrl') }); });
 }
 ipcMain.on('sopraPronta', (e) => { const f = foglio; if (!f || e.sender !== f.webContents) return; f.pronta = true; f.setBounds(display.bounds); f.setFullScreen(true); if (PROVA) { f.setOpacity(0); f.setIgnoreMouseEvents(true); f.showInactive(); } else { f.show(); f.focus(); } if (f.esito) f.webContents.send('sopra', f.esito); });
 ipcMain.on('sopra', (_e, d) => { if (!foglio || d?.id !== foglio.scatto) return; foglio.esito = d; if (foglio.pronta) foglio.webContents.send('sopra', d); });
@@ -160,8 +170,9 @@ ipcMain.handle('stato', () => ({
 ipcMain.handle('config', (_e, d) => {
   if ('avvio' in d) { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!d.avvio, args: ['--nascosto'] }); }
   for (const k of Object.keys(BASE)) if (k in d && k !== 'tasto') config[k] = d[k];
-  scrivi(CONFIG, config); return config;
+  scrivi(CONFIG, config); if ('sopra' in d) { if (d.sopra) preparaSopra(); else if (scorta && !scorta.isDestroyed()) scorta.destroy(); } return config;
 });
+ipcMain.handle('pixel', (_e, id) => fresche.get(id)?.img.toBitmap() || null); // BGRA, senza passare dal file
 ipcMain.handle('tasto', (_e, t) => {
   const prima = config.tasto;
   if (registra(t)) { config.tasto = t; scrivi(CONFIG, config); aggiornaVassoio(); return { ok: true, tasto: t }; }
@@ -178,7 +189,7 @@ ipcMain.handle('apriFile', async () => {
   if (r.canceled) return null;
   const p = immagine(fs.readFileSync(r.filePaths[0])); return p ? salva(p) : null;
 });
-ipcMain.handle('salvaRisultato', (_e, id, r) => { if (idOk(id) && fs.existsSync(path.join(SCATTI, `${id}.png`))) scrivi(path.join(SCATTI, `${id}.json`), r); });
+ipcMain.handle('salvaRisultato', (_e, id, r) => { if (idOk(id) && (fresche.has(id) || fs.existsSync(path.join(SCATTI, `${id}.png`)))) scrivi(path.join(SCATTI, `${id}.json`), r); });
 ipcMain.handle('eliminaScatto', (_e, id) => { if (idOk(id)) elimina(id); });
 ipcMain.handle('aggiorna', () => { aggiorna(); });
 ipcMain.on('finestra', (_e, c) => { if (!win) return; if (c === 'min') win.minimize(); else if (c === 'max') (win.isMaximized() ? win.unmaximize() : win.maximize()); else win.close(); });
@@ -209,7 +220,7 @@ function aggiornaVassoio() {
 // Il gioco viene prima: il riconoscimento gira a priorità bassa (nelle prove la minima).
 function gentile() { try { os.setPriority(win.webContents.getOSProcessId(), PROVA ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* pazienza */ } }
 app.on('second-instance', mostra);
-app.on('before-quit', () => { esci = true; });
+app.on('before-quit', () => { esci = true; [...fresche.keys()].forEach(riponi); });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());
 
@@ -218,12 +229,13 @@ app.whenReady().then(() => {
   protocol.handle('loot', (req) => {
     const p = decodeURIComponent(new URL(req.url).pathname);
     const [radice, resto] = p.startsWith('/icone/') ? [CAT.ICONE, p.slice(7)] : p.startsWith('/imparate/') ? [IMPARATE, p.slice(10)] : p.startsWith('/scatti/') ? [SCATTI, p.slice(8)] : [ROOT, p.slice(1)];
+    const viva = radice === SCATTI && fresche.get(resto.replace(/\.png$/, '')); if (viva) return new Response(viva.jpg, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } });
     const f = path.resolve(radice, resto);
     if (!f.startsWith(path.resolve(radice) + path.sep) || (radice === ROOT && !/^(src|assets|fonts|prove)[\\/]/.test(path.relative(ROOT, f)))) return new Response('', { status: 403 });
     return net.fetch(pathToFileURL(f).toString()).catch(() => new Response('', { status: 404 }));
   });
   crea();
-  win.webContents.on('did-finish-load', gentile);
+  win.webContents.on('did-finish-load', gentile); win.webContents.once('did-finish-load', preparaSopra);
   if (PROVA) { require('./prove/avvia')({ win, app, CAT, aggiorna, registra, scatta, storia, elimina, daTasto, chiudiSopra, foglio: () => foglio }); return; }
   vassoio = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 32, height: 32, quality: 'best' }));
   vassoio.on('click', mostra); aggiornaVassoio();
