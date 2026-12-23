@@ -150,7 +150,7 @@
   }
   const fine = (i, ritocco) => { let m = i.fini.get(ritocco); if (!m) i.fini.set(ritocco, m = M.modello(i.img(), FINE * ritocco)); return m; };
   // Chi c'è in un blocco? zona = { x, y, w, h } in pixel, u = pixel di schermo per pixel d'icona. Ritorna i migliori.
-  function leggi(rgba, W, H, zona, u, icone, { quanti = 10, ritocchi = [1], margine = 2 } = {}) {
+  function leggi(rgba, W, H, zona, u, icone, { quanti = zona.svelta ? 4 : 10, ritocchi = [1], margine = 2 } = {}) { // svelta = prima risposta, ricontrollata subito dopo
     const m = 6 * u, cx = zona.x + zona.w / 2, cy = zona.y + zona.h / 2, A = pezzo(rgba, W, H, zona.x - m, zona.y - m, zona.w + 2 * m, zona.h + 2 * m, LATO / u), pr = [];
     for (const i of icone) {
       if (i.w * CELLA * u > zona.w * 1.03 || i.h * CELLA * u > zona.h * 1.03) continue;
@@ -226,6 +226,19 @@
     if (!z.slot && (mx < z.nx || my < z.ny)) { const t = taglia(rgba, W, H, z, icone); if (t.length > 1 || (t.length && largo(v, z))) return { z, v, ok: t, resto: avanzi(rgba, W, H, z, t) }; if (largo(v, z)) return { z, v, ok: null }; }
     return { z, v, ok: [v] };
   }
+  // Impronta di una casella: 14x14 punti a colori. Serve solo a scegliere in fretta quale oggetto già visto controllare.
+  const LF = 14;
+  function impronta(rgba, W, H, z) {
+    const out = new Uint8Array(LF * LF * 3), d = Math.max(1, Math.round(z.P / 40)); let k = 0;
+    for (let j = 0; j < LF; j++) for (let i = 0; i < LF; i++) {
+      const X = Math.round(z.x + (.05 + .9 * (i + .5) / LF) * z.w), Y = Math.round(z.y + (.05 + .9 * (j + .5) / LF) * z.h); let r = 0, g = 0, b = 0, n = 0;
+      for (const [q, t] of [[0, 0], [d, 0], [0, d], [d, d]]) { const x = X + q, y = Y + t; if (x < 0 || y < 0 || x >= W || y >= H) continue; const o = (y * W + x) * 4; r += rgba[o]; g += rgba[o + 1]; b += rgba[o + 2]; n++; }
+      if (n) { out[k] = r / n; out[k + 1] = g / n; out[k + 2] = b / n; } k += 3;
+    }
+    return out;
+  }
+  // Distanza media tra due impronte; l'angolo in basso a destra non conta, lì c'è il numero della pila.
+  function distanza(a, b, basta = 1e9) { let s = 0, n = 0; for (let j = 0; j < LF; j++) { for (let i = 0; i < LF; i++) { if (j > LF * .7 && i > LF * .5) continue; const o = (j * LF + i) * 3; s += Math.abs(a[o] - b[o]) + Math.abs(a[o + 1] - b[o + 1]) + Math.abs(a[o + 2] - b[o + 2]); n += 3; } if (s > basta * LF * LF * 3) return 1e9; } return s / n; }
   // A memoria: z.prima = { id, s } è quello che c'era lì l'ultima volta, basta controllare che ci sia ancora.
   function memoria(rgba, W, H, z, icone) {
     const i = icone.find((q) => q.id === z.prima.id), v = i && migliore(rgba, W, H, { ...z, solo: null, gruppo: null }, [i], { ritocchi: z.prima.s < .86 ? [1, .97, 1.03] : [1] });
@@ -287,5 +300,5 @@
     return { n: si.reduce((a, v) => a + v.s, 0) - (r.length - si.length) * .5, sicura: si.length >= 3 && media >= .85 && si.length >= piene * .8 };
   }
   const LAVORI = { memoria, primo, secondo };
-  G.Veloce = { molle, riga, CELLA, luce, bordi, pannelli, aggancia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, zoneDi, ricorda, LAVORI, tutto };
+  G.Veloce = { molle, riga, CELLA, luce, bordi, pannelli, aggancia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, zoneDi, ricorda, impronta, distanza, LAVORI, tutto };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -185,24 +185,30 @@ const leggi = (s, im) => (coda = coda.then(async () => {
   if (s.r || !pronto) { if (!pronto) { sulloSchermo(s, 'Sto ancora scaricando le icone, riprova tra poco'); avviso('Sto ancora scaricando le icone: leggo lo screenshot appena finisco.'); } return; }
   const avanza = (p, t) => { if (aperto === s) { $('#lav-barra').style.width = `${Math.round(p * 100)}%`; $('#lav-testo').textContent = t; } };
   avanza(.1, 'Cerco gli oggetti…');
+  // Letta mentre il tasto era ancora giù: finché non viene lasciato non si sa se serviva davvero.
+  const serve = async () => !s.attesa || await s.attesa;
   const tieni = (r) => { s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala, lettore: LETTORE }; };
   try {
     const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(await pixel(s, im), S.config.misure[chiave] || null, avanza, !s.schermo || !!S.rimisura, (p) => { tieni(p); sulloSchermo(s); }); S.rimisura = false;
     if (!s.r?.mano) { tieni(r); if (!r.uguale && !(s.zitto && !r.trovati.some((t) => t.id))) sulloSchermo(s); }
     if (r.misurata && Math.abs((S.config.misure[chiave] || 0) / r.scala - 1) > .002) await salva({ misure: { ...S.config.misure, [chiave]: r.scala } });
+    if (!await serve()) return;
     if (aperto === s) { disegna(); inquadra(); } if (S.config.suono && s.r.trovati.some((t) => t.id)) suona();
   } catch (e) {
     if (e.message === 'fermato') { if (!s.r && aperto === s) { aperto = null; document.body.classList.remove('scansiona'); disegna(); } if (aperto === s) { disegna(); inquadra(); } } // tolto dallo schermo prima della fine: si tiene quello che si è già letto
-    else { sulloSchermo(s, 'Non sono riuscito a leggere lo schermo'); avviso(`Non riesco a leggere lo screenshot: ${e.message}`, true); }
+    else if (await serve()) { sulloSchermo(s, 'Non sono riuscito a leggere lo schermo'); avviso(`Non riesco a leggere lo screenshot: ${e.message}`, true); }
   }
+  if (!await serve()) return;
   if (s.r && !(s.zitto && !s.r.trovati.some((t) => t.id))) api.salvaRisultato(s.id, s.r);
   if (aperto === s) { $('#lavoro').hidden = true; document.body.classList.remove('scansiona'); }
 }));
+const conferme = new Map(); api.suConferma(({ id, ok }) => { conferme.get(id)?.(ok); conferme.delete(id); });
 // Foto dello schermo appena fatta. Con Alt (zitto) l'app si muove solo se nella foto c'era davvero un inventario.
 async function arriva({ px, ...s }) {
+  if (s.attesa) s.attesa = new Promise((r) => conferme.set(s.id, r));
   ultima = s; freschi.clear(); freschi.set(s.id, px);
   if (!s.zitto) return apri(s);
-  await leggi(s);
+  await leggi(s); if (s.attesa && !await s.attesa) return; // era Alt+Tab o simili: main.js ha già buttato la foto
   if (!s.r || !s.r.trovati.some((t) => t.id)) { if (pronto) api.sopra({ id: s.id, vuoto: true }); api.eliminaScatto(s.id); return; }
   if (!S.config.sopra && ultima === s) api.trovato();
   // Uguale alla foto di prima (mostra, togli, mostra): nella storia ne basta una.

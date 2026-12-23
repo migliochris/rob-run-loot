@@ -15,6 +15,6 @@ contextBridge.exposeInMainWorld('api', {
   sopra: (d) => ipcRenderer.send('sopra', d), sopraPronta: (id) => ipcRenderer.send('sopraPronta', id), trovato: () => ipcRenderer.send('trovato'), chiudiSopra: () => ipcRenderer.send('chiudiSopra'), suSopra: su('sopra'), suFerma: su('ferma'),
   cercaVersione: () => ipcRenderer.send('cercaVersione'), installa: () => ipcRenderer.send('installa'), suVersione: su('versione'),
   aggiorna: () => ipcRenderer.invoke('aggiorna'),
-  suScatto: su('scatto'), suCatalogo: su('catalogo'), suAvanza: su('avanza'), suErrore: su('errore'),
+  suScatto: su('scatto'), suConferma: su('conferma'), suCatalogo: su('catalogo'), suAvanza: su('avanza'), suErrore: su('errore'),
   percorso: (f) => webUtils.getPathForFile(f),
 });

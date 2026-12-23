@@ -29,7 +29,8 @@ const veloci = {
   foto: ({ rgba, W, H }) => { foto = { d: new Uint8Array(rgba), W, H }; return true; },
   zone: ({ passo, molle }) => { V.molle(molle); try { return { ...V.zone(foto.d, foto.W, foto.H, [passo], false), molle }; } finally { V.molle(false); } },
   aggancia: ({ p }) => V.aggancia(foto.d, foto.W, foto.H, p),
-  zoneDi: ({ ps }) => { const q = V.zoneDi(foto.d, foto.W, foto.H, ps); return q; },
+  zoneDi: ({ ps }) => { const q = V.zoneDi(foto.d, foto.W, foto.H, ps); q.zone.forEach((z) => { z.imp = V.impronta(foto.d, foto.W, foto.H, z); }); return q; },
+  impronte: ({ zone }) => zone.map((z) => V.impronta(foto.d, foto.W, foto.H, z)),
   misura: ({ parte, parti, ritaglio }) => V.griglie(foto.d, foto.W, foto.H, [], true, parte, parti, ritaglio).giro,
   caselle: ({ nome, lista }) => lista.map((e) => V.LAVORI[nome](foto.d, foto.W, foto.H, e, pronte)),
 };

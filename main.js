@@ -66,15 +66,19 @@ async function lenta() {
   if (nera(px)) throw new Error('Lo screenshot è tutto nero: metti il gioco in «finestra senza bordi» nelle impostazioni video, oppure usa Win+Stamp e incolla qui con Ctrl+V.');
   return { d, px, w: m.width, h: m.height };
 }
+// attesa = il tasto è ancora giù: si comincia a leggere, ma non si mostra e non si salva finché non arriva la conferma.
+function usa(f, zitto, attesa = false) {
+  const id = String(Date.now()), s = { id, quando: +id, r: null, schermo: true, zitto, attesa, w: f.w, h: f.h };
+  display = f.d; manda('scatto', { ...s, px: f.px }); // prima i pixel a chi legge, poi la foto da mostrare
+  fresche.set(id, nativeImage.createFromBitmap(f.px, { width: f.w, height: f.h }).toJPEG(95)); setTimeout(riponi, 2500, id);
+  return s;
+}
 // zitto = se non c'è un inventario non si mostra e non si salva niente.
-async function scatta({ gia = null, zitto = false } = {}) {
+async function scatta({ zitto = false } = {}) {
   if (scattando) return null;
   scattando = true;
   try {
-    const f = gia || istantanea() || await lenta(), id = String(Date.now()), s = { id, quando: +id, r: null, schermo: true, zitto, w: f.w, h: f.h };
-    display = f.d; manda('scatto', { ...s, px: f.px }); // prima i pixel a chi legge, poi la foto da mostrare
-    fresche.set(id, nativeImage.createFromBitmap(f.px, { width: f.w, height: f.h }).toJPEG(95)); setTimeout(riponi, 2500, id);
-    return s;
+    return usa(istantanea() || await lenta(), zitto);
   } catch (e) { manda('errore', e.message); return null; } finally { scattando = false; }
 }
 // ---------- riquadri sullo schermo ----------
@@ -93,19 +97,22 @@ function preparaSopra() {
   f.carica = f.loadURL('loot://app/src/schermo.html').catch(() => {});
 }
 function apriSopra(s) {
-  preparaSopra(); const f = foglio = scorta; scorta = null; f.scatto = s.id; f.zitta = s.zitto; f.setBounds(display.bounds);
+  preparaSopra(); const f = foglio = scorta; scorta = null; f.scatto = s.id; f.zitta = s.zitto; f.attesa = s.attesa; f.setBounds(display.bounds);
   f.carica.then(() => { if (foglio === f) f.webContents.send('foto', { id: s.id, tasto: nomeTasto() }); });
 }
 // Con Alt la finestra compare solo se ha trovato un inventario: un Alt premuto per sbaglio in partita non deve coprire il gioco.
 function scopri(f) {
-  if (!f.pronta || f.isVisible() || (f.zitta && !f.esito)) return;
+  if (!f.pronta || f.attesa || f.isVisible() || (f.zitta && !f.esito)) return;
   f.setBounds(display.bounds); f.setFullScreen(true);
   if (PROVA) { f.setOpacity(0); f.setIgnoreMouseEvents(true); f.showInactive(); } else { f.show(); f.focus(); }
+  setTimeout(preparaSopra, 300); // la prossima è già pronta quando questa si chiude
 }
+// Finestra mai mostrata: resta nascosta, buona per la prossima volta.
+function ricicla(f) { foglio = null; Object.assign(f, { esito: null, scatto: null, pronta: false, attesa: false }); if (scorta && !scorta.isDestroyed()) f.destroy(); else scorta = f; }
 ipcMain.on('sopraPronta', (e, id) => { const f = foglio; if (!f || e.sender !== f.webContents || id !== f.scatto) return; f.pronta = true; if (f.esito) f.webContents.send('sopra', f.esito); scopri(f); });
 ipcMain.on('sopra', (_e, d) => {
   const f = foglio; if (!f || d?.id !== f.scatto) return;
-  if (d.vuoto) { foglio = null; Object.assign(f, { esito: null, scatto: null, pronta: false }); if (scorta && !scorta.isDestroyed()) f.destroy(); else scorta = f; return; } // niente inventario: la finestra resta nascosta, buona per la prossima volta
+  if (d.vuoto) return ricicla(f); // niente inventario
   f.esito = d; if (f.pronta) f.webContents.send('sopra', d); scopri(f);
 });
 ipcMain.on('trovato', () => { if (config.davanti) mostra(); else if (win && !win.isVisible()) win.showInactive(); }); // Alt con i riquadri sullo schermo spenti
@@ -113,7 +120,7 @@ ipcMain.on('chiudiSopra', chiudiSopra);
 
 // Il tasto è un interruttore: mostra, togli, mostra, togli. Ogni volta che mostra rilegge lo schermo di quel momento.
 let inArrivo = false, ripensato = false;
-async function daTasto({ gia = null, zitto = false } = {}) {
+async function daTasto({ zitto = false } = {}) {
   if (foglio) return chiudiSopra();
   if (inArrivo) { ripensato = true; return; } // premuto di nuovo prima che la foto compaia: si lascia perdere
   inArrivo = true; ripensato = false;
@@ -121,16 +128,19 @@ async function daTasto({ gia = null, zitto = false } = {}) {
     // Se l'app è in primo piano si toglie un attimo: si vuole fotografare il gioco, non lei.
     const mia = win?.isFocused();
     if (mia) { win.hide(); await new Promise((r) => setTimeout(r, 350)); }
-    const s = await scatta({ gia, zitto });
+    const s = await scatta({ zitto });
     if (ripensato) { if (mia) win.showInactive(); return; }
     if (s && config.sopra) { torna = mia; apriSopra(s); return; }
     if (s && zitto) return; // decide l'app, a lettura finita
     if (config.davanti || !s) mostra(); else if (win && !win.isVisible()) win.showInactive();
   } finally { inArrivo = false; }
 }
-// Alt sinistro si guarda solo quando davanti c'è il gioco (dal titolo della finestra) o la nostra foto. La foto si scatta appena si preme, si usa quando si lascia.
+// Alt sinistro si guarda solo quando davanti c'è il gioco (dal titolo della finestra) o la nostra foto. Si fotografa e si comincia a leggere appena si preme: quando si lascia è quasi tutto pronto.
+function anticipa(f) { if (!f) return null; const s = usa(f, true, true); if (config.sopra) apriSopra(s); return s; }
+function conferma(s) { manda('conferma', { id: s.id, ok: true }); if (foglio?.scatto === s.id) { foglio.attesa = false; scopri(foglio); } }
+function annulla(s) { manda('conferma', { id: s.id, ok: false }); manda('ferma'); if (foglio?.scatto === s.id) ricicla(foglio); elimina(s.id); }
 const nelGioco = () => /^rob ?run$/i.test(WIN.titolo().trim());
-const alt = require('./lib/alt')({ giu: WIN.giu, vale: () => !!foglio || nelGioco(), inizio: () => (foglio || inArrivo ? null : istantanea()), tocco: (gia) => daTasto({ gia, zitto: true }) });
+const alt = require('./lib/alt')({ giu: WIN.giu, vale: () => !!foglio || nelGioco(), inizio: () => (foglio ? 'togli' : inArrivo ? null : anticipa(istantanea())), tocco: (s) => (s === 'togli' ? chiudiSopra() : s ? conferma(s) : daTasto({ zitto: true })), via: (s) => { if (s && s !== 'togli') annulla(s); } });
 function registra(t) {
   globalShortcut.unregisterAll(); alt.ferma();
   if (t === ALT) return (tastoOk = WIN.ok && alt.avvia());
@@ -265,7 +275,7 @@ app.whenReady().then(() => {
   });
   crea();
   win.webContents.on('did-finish-load', gentile); win.webContents.once('did-finish-load', preparaSopra);
-  if (PROVA) { require('./prove/avvia')({ win, app, CAT, aggiorna, registra, scatta, storia, elimina, daTasto, chiudiSopra, istantanea, lenta, foglio: () => foglio }); return; }
+  if (PROVA) { require('./prove/avvia')({ win, app, CAT, aggiorna, registra, scatta, storia, elimina, daTasto, chiudiSopra, istantanea, lenta, anticipa, conferma, annulla, foglio: () => foglio }); return; }
   vassoio = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 32, height: 32, quality: 'best' }));
   vassoio.on('click', mostra); aggiornaVassoio();
   registra(config.tasto); scrivi(CONFIG, config); aggiornamenti();

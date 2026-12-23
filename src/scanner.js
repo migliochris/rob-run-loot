@@ -19,7 +19,7 @@
   // oggetti = [{ id, icona }]; extra = [{ id, url }] immagini prese dal gioco (imparate, o diverse da quelle del sito)
   function carica(oggetti, extra = []) {
     pronto = (async () => {
-      armi = new Set(oggetti.filter((o) => o.gruppo === 'weapons').map((o) => o.id)); squadra.forEach((w) => w.chiudi());
+      armi = new Set(oggetti.filter((o) => o.gruppo === 'weapons').map((o) => o.id)); squadra.forEach((w) => w.chiudi()); viste = []; ricordi.clear();
       squadra = Array.from({ length: QUANTI }, nuovoWorker); dove = new Map();
       const parti = squadra.map(() => []);
       oggetti.filter((o) => !o.gemelli || o.gemelli[0] === o.id).forEach((o, i) => { parti[i % QUANTI].push({ id: o.id, url: o.icona, gruppo: o.gruppo }); });
@@ -294,6 +294,11 @@
   const cercate = new Map();
   // Quello che si sapeva dall'ultima lettura di uno schermo grande così: dove stanno i pannelli e cosa c'è nelle caselle.
   const ricordi = new Map(), pausa = (n) => new Promise((r) => setTimeout(r, n));
+  // Caselle già lette in qualunque inventario: impronta e cosa c'era. id null = lì non c'era niente da riconoscere.
+  let viste = [];
+  const tipo = (z) => (z.slot ? `s${z.solo || z.gruppo || ''}${Math.round(z.w / z.P * 10)}` : `${z.nx}x${z.ny}`);
+  function giaVista(z) { const t = tipo(z); let m = null, d = 13; for (const v of viste) if (v.t === t) { const q = Veloce.distanza(z.imp, v.imp, d); if (q < d) { d = q; m = v; } } return m && (m.id || d < 5) ? m : null; }
+  function segnaViste(nuove) { for (const v of nuove) { const i = viste.findIndex((q) => q.t === v.t && Veloce.distanza(q.imp, v.imp, 2.5) < 2.5); if (i >= 0) viste.splice(i, 1); viste.push(v); } viste = viste.slice(-500); }
   const firma = (r) => r.trovati.map((t) => `${t.id}@${(t.cella || [t.x, t.y]).map((n) => Math.round(n / 6)).join()}`).sort().join('|');
   // I pannelli tornano sempre nelle stesse colonne (la borsa sta attaccata a destra, il contenitore 6,67 caselle più a sinistra): basta riagganciarli.
   async function riprendi(W, H, nota, esegui, contorno) {
@@ -305,9 +310,10 @@
     if (!ps.length) return null;
     const q = await squadra[0].fai('zoneDi', { ps }); controlla(); if (!q.zone.length) return null;
     const tutte = q.zone; q.sicuri = [];
-    if (m) { // caselle uguali a prima: si controlla solo che l'oggetto ci sia ancora. Tutte le altre si leggono da zero.
-      const noti = tutte.map((z) => Veloce.ricorda(z, m.trovati)), visti = new Map((await esegui('memoria', noti.flatMap((l, n) => (l || []).map((z) => ({ ...z, n }))))).map((e) => [`${e.z.n}:${Math.round(e.z.x)},${Math.round(e.z.y)}`, e.ok]));
-      q.zone = tutte.filter((z, n) => { const v = (noti[n] || []).map((z) => visti.get(`${n}:${Math.round(z.x)},${Math.round(z.y)}`)); if (!v.length || v.some((o) => !o)) return true; q.sicuri.push(...v.flat()); return false; });
+    { // caselle uguali a prima, o già viste altrove: si controlla solo che l'oggetto ci sia ancora. Tutte le altre si leggono da zero.
+      const noti = tutte.map((z) => (m ? Veloce.ricorda(z, m.trovati) : null)); tutte.forEach((z, n) => { if (!noti[n]) { const v = giaVista(z); if (v?.id) noti[n] = [{ ...z, prima: { id: v.id, s: v.s } }]; else if (v) z.niente = true; } });
+      const visti = new Map((await esegui('memoria', noti.flatMap((l, n) => (l || []).map((z) => ({ ...z, n }))))).map((e) => [`${e.z.n}:${Math.round(e.z.x)},${Math.round(e.z.y)}`, e.ok]));
+      q.zone = tutte.filter((z, n) => { if (z.niente) return false; z.svelta = true; const v = (noti[n] || []).map((z) => visti.get(`${n}:${Math.round(z.x)},${Math.round(z.y)}`)); if (!v.length || v.some((o) => !o)) return true; q.sicuri.push(...v.flat()); return false; });
     }
     const r = await Veloce.tutto(q, esegui, contorno), g = Veloce.giudizio(r, tutte);
     return r.some((v) => v.id) && g.n > 0 ? { r, P: ps[0].P, ps } : null;
@@ -315,7 +321,11 @@
   async function veloce({ data, width: W, height: H, rgba: gia }, nota, avanza, ampia, anticipo) {
     const t0 = performance.now(), rgba = gia || memoria(data.length); if (!gia) new Uint8Array(rgba).set(data);
     for (const w of squadra) w.fai('foto', { rgba, W, H }); // i messaggi arrivano in ordine: non serve aspettare
-    const esegui = async (nome, lista) => { const parti = squadra.map(() => []); lista.forEach((e, i) => parti[i % QUANTI].push(e)); const r = (await Promise.all(squadra.map((w, i) => (parti[i].length ? w.fai('caselle', { nome, lista: parti[i] }) : [])))).flat(); controlla(); return r; };
+    // Le caselle grandi per prime, e chi finisce prende le prossime: nessuno resta ad aspettare.
+    const esegui = async (nome, lista) => {
+      const area = (e) => { const z = e.z || e; return z.w * z.h; }, ord = lista.map((_e, i) => i).sort((a, b) => area(lista[b]) - area(lista[a])), out = new Array(lista.length), n = Math.max(1, Math.floor(lista.length / QUANTI / (nome === 'memoria' ? 2 : 5))); let k = 0;
+      await Promise.all(squadra.map(async (w) => { while (k < ord.length && !fermato) { const q = ord.slice(k, k += n), r = await w.fai('caselle', { nome, lista: q.map((i) => lista[i]) }); q.forEach((i, j) => { out[i] = r[j]; }); } })); controlla(); return out;
+    };
     const prova = async (q) => (q.zone.length ? Veloce.tutto(q, esegui, (z) => Veloce.contorno(data, W, H, z)) : []);
     const esito = (lista, passo, sicuro) => {
       const uguali = (v) => lista.filter((c) => c.id === v.id && c.s >= CERTO).length;
@@ -330,7 +340,7 @@
     // Il gioco misura le caselle un po' sulla larghezza e un po' sull'altezza (70/30, visto a 16:9 e 4:3); le altre sono riserve.
     // Un'immagine non larga può essere uno schermo 4:3 ma anche un ritaglio, che viene da uno schermo qualunque.
     const intero = !ampia || W / H > 1.5, alte = [(W * 9 / 16) ** .7 * H ** .3, H, W * 9 / 16, ...(intero ? [] : [1440, 1080, 2160])], passi = [...new Set([...(nota ? [nota] : []), ...alte.map((h) => SCALA_1440 * h / 1440)].map((s) => +(s * CELLA).toFixed(1)))];
-    let trovati = [], pannelli = [], P = 0, meglio = 0;
+    let trovati = [], pannelli = [], zoneLette = [], P = 0, meglio = 0;
     // Tra più grandezze vince quella che riconosce di più. Ritorna true se il risultato è sicuro.
     // Le immagini incollate possono essere compresse: ogni misura si prova anche cercando righe più deboli.
     const provaPassi = async (lista) => {
@@ -338,7 +348,7 @@
       const q = (await Promise.all(giri.map((d, i) => squadra[i % QUANTI].fai('zone', d)))).filter((z) => z.zone.length).sort((a, b) => b.forza - a.forza); controlla(); let sicura = false;
       for (const z of q.slice(0, 8)) {
         Veloce.molle(z.molle); let r; try { r = await prova(z); } finally { Veloce.molle(false); }
-        const g = Veloce.giudizio(r, z.zone); if (g.n > meglio) { meglio = g.n; trovati = r; pannelli = z.pannelli; P = z.pannelli[0].P; sicura = g.sicura; } if (g.sicura && !ampia) break;
+        const g = Veloce.giudizio(r, z.zone); if (g.n > meglio) { meglio = g.n; trovati = r; pannelli = z.pannelli; zoneLette = z.zone; P = z.pannelli[0].P; sicura = g.sicura; } if (g.sicura && !ampia) break;
       }
       return sicura;
     };
@@ -352,6 +362,11 @@
     }
     const ok = meglio > 0;
     if (!ok && ampia) return null;
+    if (ok && !ampia) { // impronte per la prossima volta
+      const buoni = trovati.filter((v) => v.id && v.s >= CERTO), vuote = zoneLette.filter((z) => !trovati.some((v) => v.cella[0] < z.x + z.w - 4 && v.cella[0] + v.cella[2] > z.x + 4 && v.cella[1] < z.y + z.h - 4 && v.cella[1] + v.cella[3] > z.y + 4));
+      const zone = [...buoni.map((v) => ({ ...v.z, x: v.cella[0], y: v.cella[1], w: v.cella[2], h: v.cella[3] })), ...vuote], imp = await squadra[0].fai('impronte', { zone }); controlla();
+      segnaViste(zone.map((z, i) => ({ t: tipo(z), id: buoni[i]?.id || null, s: buoni[i]?.s || 0, imp: imp[i] })));
+    }
     if (ok && !ampia) ricordi.set(`${W}x${H}`, { pannelli, trovati: trovati.filter((v) => v.id) });
     const fine = esito(trovati, ok ? P : (nota || SCALA_1440 * H / 1440) * CELLA, ok); if (subito) { fine.uguale = firma(fine) === firma(subito); fine.intero = fine.ms; fine.ms = subito.ms; }
     return fine;
