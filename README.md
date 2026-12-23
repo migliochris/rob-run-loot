@@ -13,7 +13,7 @@ Un altro tocco e i riquadri spariscono. Alt+Tab e le altre combinazioni restano 
 
 Di base l'app fa uno screenshot. Se vuoi, in **Impostazioni → Riquadri dal vivo (overlay)** puoi far stare i riquadri direttamente sopra il gioco: seguono gli oggetti mentre scorri e li sposti, e mouse e tasti continuano ad andare al gioco. Il tasto li accende e li spegne. Spegnendo l'opzione torni agli screenshot.
 
-**È un overlay.** Kefir scrive che gli overlay che danno un vantaggio scorretto possono portare al ban. L'opzione è spenta finché non la accendi tu: decidi tu se vale il rischio.
+**È un overlay: usalo a tuo rischio (use at your own risk).** Kefir scrive che gli overlay che danno un vantaggio scorretto possono portare al ban. L'opzione è spenta finché non la accendi tu, e se la accendi la responsabilità è tua.
 
 ## Contare una cassa intera
 

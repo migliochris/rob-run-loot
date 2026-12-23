@@ -279,7 +279,7 @@ function disegnaImpostazioni() {
   $('#imp').replaceChildren(
     riga(`Versione ${v.versione}`, testoVersione(), ver),
     riga(dalVivo() ? 'Tasto dei riquadri' : 'Tasto per lo screenshot', !S.tastoOk ? 'Questo tasto lo sta già usando un altro programma: scegline un altro.' : dalVivo() ? `Accende e spegne i riquadri${S.config.tasto === ALT ? '. Funziona solo dentro il gioco.' : '.'}` : S.config.tasto === ALT ? 'Un tocco mostra i riquadri, un altro li toglie. Funziona solo dentro il gioco e con l\'inventario aperto.' : 'Funziona anche mentre sei nel gioco.', tasto),
-    riga('Riquadri dal vivo (overlay)', dalVivo() ? 'Accesi: stanno sopra il gioco e seguono gli oggetti, senza screenshot. Spegnili per tornare allo screenshot.' : 'Al posto dello screenshot, i riquadri stanno sopra il gioco e seguono gli oggetti mentre scorri e li sposti.', interruttore(dalVivo(), 'Riquadri dal vivo', async () => { if (!dalVivo()) return patto(); await salva({ vivo: false }); testi(); disegnaImpostazioni(); })),
+    riga('Riquadri dal vivo (overlay)', dalVivo() ? 'Accesi: stanno sopra il gioco e seguono gli oggetti, senza screenshot. Usali a tuo rischio; spegnili per tornare allo screenshot.' : 'Al posto dello screenshot, i riquadri stanno sopra il gioco e seguono gli oggetti mentre scorri e li sposti. A tuo rischio.', interruttore(dalVivo(), 'Riquadri dal vivo', async () => { if (!dalVivo()) return patto(); await salva({ vivo: false }); testi(); disegnaImpostazioni(); })),
     ...(dalVivo() ? [] : [
       riga('Schermo del gioco', 'Quale schermo fotografare.', sel),
       si('sopra', 'Riquadri direttamente sullo schermo', 'Premi il tasto e i riquadri compaiono sullo schermo, sopra lo screenshot. Lo ripremi e spariscono.'),
@@ -295,10 +295,10 @@ function disegnaImpostazioni() {
 // I riquadri dal vivo sono un overlay: si accendono solo dopo averlo letto e scelto.
 function patto() {
   const p = $('#patto'), d = el('div'), r = el('div', 'riga'), scegli = (v) => async () => { p.hidden = true; if (!v) return; await salva({ vivo: true }); testi(); disegnaImpostazioni(); };
-  const si = el('button', 'btn nero', 'Accendi i riquadri'), no = el('button', 'btn', 'No, resto agli screenshot'); si.onclick = scegli(true); no.onclick = scegli(false); r.append(si, no);
-  d.append(el('h2', '', 'Accendere i riquadri dal vivo?'), el('p', '', 'Verde da tenere, rosso da vendere, direttamente sull\'inventario. Seguono gli oggetti quando scorri o li sposti, e mouse e tasti continuano ad andare al gioco.'),
-    el('p', 'rischio', 'È un overlay. L\'app guarda solo l\'immagine del gioco e non tocca nient\'altro, ma Kefir scrive che gli overlay che danno un vantaggio scorretto possono portare al ban. Che non succeda non te lo può garantire nessuno: decidi tu.'), r);
-  d.setAttribute('role', 'dialog'); p.replaceChildren(d); p.hidden = false; si.focus();
+  const si = el('button', 'btn nero', 'Accendi a mio rischio'), no = el('button', 'btn', 'No, resto agli screenshot'); si.onclick = scegli(true); no.onclick = scegli(false); r.append(si, no);
+  const attento = el('p', 'rischio'); attento.append(el('b', '', 'Usalo a tuo rischio (use at your own risk).'), ' È un overlay. L\'app guarda solo l\'immagine del gioco e non tocca nient\'altro, ma Kefir scrive che gli overlay che danno un vantaggio scorretto possono portare al ban. Che non succeda non te lo può garantire nessuno: se lo accendi, la responsabilità è tua.');
+  d.append(el('h2', '', 'Accendere i riquadri dal vivo?'), el('p', '', 'Verde da tenere, rosso da vendere, direttamente sull\'inventario. Seguono gli oggetti quando scorri o li sposti, e mouse e tasti continuano ad andare al gioco.'), attento, r);
+  d.setAttribute('role', 'dialog'); p.replaceChildren(d); p.hidden = false; no.focus();
 }
 function testi() {
   nomiTasto(); $('#spiega').textContent = dalVivo() ? 'I riquadri compaiono sopra il gioco: verde da tenere per le collection, rosso da vendere. Ripremi il tasto per toglierli.' : 'Faccio uno screenshot e ti dico cosa tenere per le collection e cosa vendere.';
