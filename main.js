@@ -19,7 +19,7 @@ const DATI = path.join(app.getPath('userData'), 'dati'), SCATTI = path.join(DATI
 fs.mkdirSync(SCATTI, { recursive: true }); fs.mkdirSync(IMPARATE, { recursive: true });
 const CAT = datiLib.crea(DATI);
 const MAX_SCATTI = 20, ORE = 3 * 3600 * 1000;
-const BASE = { tasto: 'F8', schermo: 'auto', sopra: true, davanti: true, suono: true, doppioni: false, spente: [], regole: {}, scale: {} };
+const BASE = { tasto: 'F8', schermo: 'auto', sopra: true, davanti: true, suono: true, doppioni: false, spente: [], regole: {}, misure: {} }; // misure: grandezza delle icone per ogni schermo («scale», delle versioni vecchie, poteva essere sbagliata)
 
 let win = null, vassoio = null, esci = false, tastoOk = false;
 const scrivi = (f, d) => { fs.writeFileSync(`${f}.tmp`, JSON.stringify(d)); fs.renameSync(`${f}.tmp`, f); };

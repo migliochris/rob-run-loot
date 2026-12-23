@@ -157,6 +157,8 @@ function inquadra(subito) {
   $('#intero').textContent = interoOn ? 'Solo inventario' : 'Schermo intero'; $('#intero').hidden = !r.length;
 }
 
+// Le foto lette da un lettore più vecchio si rileggono quando si aprono, tranne quelle corrette a mano.
+const LETTORE = 2, vecchia = (r) => r && r.lettore !== LETTORE && !r.mano && !r.trovati.some((t) => t.certo && t.s < .74);
 let giro = 0;
 async function apri(s) {
   const mio = ++giro; aperto = s; filtro = null; chiudiMenu(); vai('scan');
@@ -183,9 +185,9 @@ const leggi = (s, im) => (coda = coda.then(async () => {
   const avanza = (p, t) => { if (aperto === s) { $('#lav-barra').style.width = `${Math.round(p * 100)}%`; $('#lav-testo').textContent = t; } };
   avanza(.1, 'Cerco gli oggetti…');
   try {
-    const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(await pixel(s, im), S.config.scale[chiave] || null, avanza, !s.schermo || !!S.rimisura); S.rimisura = false;
-    s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala }; sulloSchermo(s); api.salvaRisultato(s.id, s.r);
-    if (r.misurata) await salva({ scale: { ...S.config.scale, [chiave]: r.scala } });
+    const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(await pixel(s, im), S.config.misure[chiave] || null, avanza, !s.schermo || !!S.rimisura); S.rimisura = false;
+    s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala, lettore: LETTORE }; sulloSchermo(s); api.salvaRisultato(s.id, s.r);
+    if (r.misurata) await salva({ misure: { ...S.config.misure, [chiave]: r.scala } });
     if (aperto === s) { disegna(); inquadra(); if (S.config.suono) suona(); }
   } catch (e) {
     if (e.message === 'fermato') { if (aperto === s) { aperto = null; document.body.classList.remove('scansiona'); disegna(); } return; } // tolto dallo schermo prima della fine: resta nella storia, si rilegge aprendolo
@@ -208,8 +210,8 @@ function apriMenu(e, t) {
   const cambia = async (id) => {
     const x = aperto.r.trovati[t.i], s = aperto;
     pulito(x, s.r.scala, id).then(async (png) => { if (!png) return; S.imparate = await api.impara(id, png); await Scanner.carica(CAT.oggetti, S.imparate); avviso(`Imparato: la prossima volta riconosco ${nome(id)} da solo.`); }).catch(() => {});
-    x.id = id; x.certo = true; api.salvaRisultato(aperto.id, aperto.r); chiudiMenu(); disegna(); };
-  const togli = async () => { aperto.r.trovati.splice(t.i, 1); api.salvaRisultato(aperto.id, aperto.r); chiudiMenu(); disegna(); };
+    x.id = id; x.certo = true; aperto.r.mano = true; api.salvaRisultato(aperto.id, aperto.r); chiudiMenu(); disegna(); };
+  const togli = async () => { aperto.r.trovati.splice(t.i, 1); aperto.r.mano = true; api.salvaRisultato(aperto.id, aperto.r); chiudiMenu(); disegna(); };
   m.replaceChildren(capo);
   if (t.id && !t.certo) m.append(voce('Sì, è lui', '#3ddc68', false, () => cambia(t.id)));
   if (t.id) m.append(voce('Decidi tu in automatico', '#8b8e92', !regola, imposta(null)), voce('Tieni sempre', '#3ddc68', regola === 'tieni', imposta('tieni')), voce('Vendi sempre', '#ff4238', regola === 'vendi', imposta('vendi')));
@@ -249,7 +251,7 @@ function disegnaImpostazioni() {
   sel.value = S.config.schermo; if (!sel.value) sel.value = 'auto'; sel.onchange = () => salva({ schermo: sel.value });
   const agg = el('button', 'btn', 'Aggiorna i dati'); agg.onclick = () => api.aggiorna();
   const v = S.versione, ver = el('button', v.stato === 'pronto' ? 'btn nero' : 'btn', v.stato === 'pronto' ? 'Aggiorna' : 'Cerca aggiornamenti'); ver.disabled = !v.attivo || ['controllo', 'scarico'].includes(v.stato); ver.onclick = () => (S.versione.stato === 'pronto' ? api.installa() : api.cercaVersione());
-  const tara = el('button', 'btn', 'Rifai la misura'); tara.onclick = async () => { await salva({ scale: {} }); S.rimisura = true; avviso('Fatto: al prossimo screenshot misuro di nuovo la grandezza delle icone.'); };
+  const tara = el('button', 'btn', 'Rifai la misura'); tara.onclick = async () => { await salva({ misure: {} }); S.rimisura = true; avviso('Fatto: al prossimo screenshot misuro di nuovo la grandezza delle icone.'); };
   $('#imp').replaceChildren(
     riga(`Versione ${v.versione}`, testoVersione(), ver),
     riga('Tasto per lo screenshot', S.tastoOk ? 'Funziona anche mentre sei nel gioco.' : 'Questo tasto lo sta già usando un altro programma: scegline un altro.', tasto),
@@ -334,4 +336,4 @@ api.suCatalogo(async (m) => {
   if (m.nuovi.length) avviso(`Nuovi oggetti nel gioco: ${m.nuovi.slice(0, 4).join(', ')}${m.nuovi.length > 4 ? ` e altri ${m.nuovi.length - 4}` : ''}`);
 });
 setInterval(() => S && !S.agg.inCorso && statoDati(), 60000);
-window.avvio = (async () => { S = await api.stato(); nomiTasto(); statoDati(); statoVersione(); await document.fonts.ready; vai('scan'); disegna(); if (!S.tastoOk) S.tastoOk = (await api.stato()).tastoOk; await usa(S.catalogo); statoDati(); })();
+window.avvio = (async () => { S = await api.stato(); for (const s of S.storia) if (vecchia(s.r)) s.r = null; nomiTasto(); statoDati(); statoVersione(); await document.fonts.ready; vai('scan'); disegna(); if (!S.tastoOk) S.tastoOk = (await api.stato()).tastoOk; await usa(S.catalogo); statoDati(); })();

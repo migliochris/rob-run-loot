@@ -27,8 +27,8 @@ function carica({ mem, indice, parte, parti }) {
 const veloci = {
   decodifica, carica,
   foto: ({ rgba, W, H }) => { foto = { d: new Uint8Array(rgba), W, H }; return true; },
-  zone: ({ passo }) => V.zone(foto.d, foto.W, foto.H, [passo], false),
-  misura: ({ parte, parti }) => { const p = V.griglie(foto.d, foto.W, foto.H, [], true, parte, parti); return { f: p.f || 0, passo: p[0] ? p[0].P : 0 }; },
+  zone: ({ passo, molle }) => { V.molle(molle); try { return { ...V.zone(foto.d, foto.W, foto.H, [passo], false), molle }; } finally { V.molle(false); } },
+  misura: ({ parte, parti, ritaglio }) => V.griglie(foto.d, foto.W, foto.H, [], true, parte, parti, ritaglio).giro,
   caselle: ({ nome, lista }) => lista.map((e) => V.LAVORI[nome](foto.d, foto.W, foto.H, e, pronte)),
 };
 

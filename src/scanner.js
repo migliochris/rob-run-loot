@@ -297,16 +297,30 @@
     await Promise.all(squadra.map((w) => w.fai('foto', { rgba, W, H }))); controlla();
     const esegui = async (nome, lista) => { const parti = squadra.map(() => []); lista.forEach((e, i) => parti[i % QUANTI].push(e)); const r = (await Promise.all(squadra.map((w, i) => (parti[i].length ? w.fai('caselle', { nome, lista: parti[i] }) : [])))).flat(); controlla(); return r; };
     const prova = async (q) => (q.zone.length ? Veloce.tutto(q, esegui, (z) => Veloce.contorno(data, W, H, z)) : []);
-    // La grandezza segue l'altezza dello schermo (o la larghezza, su quelli alti); un ritaglio può venire da qualunque schermo.
-    const intero = !ampia || W / H > 1.5, passi = [...new Set([...(nota ? [nota] : []), ...(intero ? [H, W * 9 / 16] : [1440, 1080, 2160, H]).map((h) => SCALA_1440 * h / 1440)].map((s) => +(s * CELLA).toFixed(2)))];
-    let trovati = [], P = 0;
-    const provaPassi = async (lista) => { const q = await Promise.all(lista.map((passo, i) => squadra[i % QUANTI].fai('zone', { passo }))); controlla(); for (const [i, z] of q.entries()) { const r = await prova(z); if (r.some((v) => v.id)) { trovati = r; P = z.pannelli[0].P || lista[i]; return true; } } return false; };
-    let ok = await provaPassi(nota ? passi.slice(0, 1) : passi); if (!ok && nota && passi.length > 1) ok = await provaPassi(passi.slice(1));
+    // Il gioco misura le caselle un po' sulla larghezza e un po' sull'altezza (70/30, visto a 16:9 e 4:3); le altre sono riserve.
+    // Un'immagine non larga può essere uno schermo 4:3 ma anche un ritaglio, che viene da uno schermo qualunque.
+    const intero = !ampia || W / H > 1.5, alte = [(W * 9 / 16) ** .7 * H ** .3, H, W * 9 / 16, ...(intero ? [] : [1440, 1080, 2160])], passi = [...new Set([...(nota ? [nota] : []), ...alte.map((h) => SCALA_1440 * h / 1440)].map((s) => +(s * CELLA).toFixed(1)))];
+    let trovati = [], P = 0, meglio = 0;
+    // Tra più grandezze vince quella che riconosce di più. Ritorna true se il risultato è sicuro.
+    // Le immagini incollate possono essere compresse: ogni misura si prova anche cercando righe più deboli.
+    const provaPassi = async (lista) => {
+      const giri = lista.flatMap((passo) => (ampia ? [false, true] : [false]).map((molle) => ({ passo, molle })));
+      const q = (await Promise.all(giri.map((d, i) => squadra[i % QUANTI].fai('zone', d)))).filter((z) => z.zone.length).sort((a, b) => b.forza - a.forza); controlla(); let sicura = false;
+      for (const z of q.slice(0, 8)) {
+        Veloce.molle(z.molle); let r; try { r = await prova(z); } finally { Veloce.molle(false); }
+        const g = Veloce.giudizio(r, z.zone); if (g.n > meglio) { meglio = g.n; trovati = r; P = z.pannelli[0].P; sicura = g.sicura; } if (g.sicura && !ampia) break;
+      }
+      return sicura;
+    };
+    let sicura = await provaPassi(nota ? passi.slice(0, 1) : passi); if (!sicura && nota && (!meglio || ampia) && passi.length > 1) sicura = await provaPassi(passi.slice(1));
     const misura = `${W}x${H}`, volte = cercate.get(misura) || 0; // due tentativi a vuoto bastano: vuol dire che l'inventario è chiuso
-    if (!ok && !nota && intero && volte < 2) { // schermo mai visto: si provano tutte le grandezze, una volta sola
-      avanza?.(.4, 'Prima volta con questo schermo: misuro le caselle…');
-      const m = (await Promise.all(squadra.map((w, i) => w.fai('misura', { parte: i, parti: QUANTI })))).sort((a, b) => b.f - a.f)[0]; controlla(); if (m.passo) ok = await provaPassi([m.passo]); if (!ok) cercate.set(misura, volte + 1);
+    if (!sicura && (ampia || (!nota && !meglio && volte < 2))) { // misura mai vista: si provano tutte le grandezze, una volta sola
+      avanza?.(.4, 'Prima volta con questa misura: cerco le caselle…');
+      const m = (await Promise.all(squadra.map((w, i) => w.fai('misura', { parte: i, parti: QUANTI, ritaglio: !intero })))).flat().sort((a, b) => b.f - a.f); controlla();
+      const vari = []; for (const { passo } of m) if (!vari.some((v) => Math.abs(v / passo - 1) < .012)) vari.push(passo);
+      if (vari.length) await provaPassi(vari.slice(0, 5)); if (!meglio) cercate.set(misura, volte + 1);
     }
+    const ok = meglio > 0;
     if (!ok && ampia) return null;
     const uguali = (v) => trovati.filter((c) => c.id === v.id && c.s >= CERTO).length;
     return {

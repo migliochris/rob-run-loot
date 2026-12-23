@@ -1,7 +1,7 @@
 {
   "name": "rob-run-loot",
   "productName": "Rob Run Loot",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Uno screenshot dell'inventario di Rob Run e ti dice cosa tenere per le collection e cosa vendere",
   "main": "main.js",
   "private": true,

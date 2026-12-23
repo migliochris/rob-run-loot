@@ -76,6 +76,8 @@
     for (let j = Math.round(y + P * .16); j < y + P * .84; j += q) for (let i = Math.round(x + P * .16); i < x + P * .84; i += q) { if (i < 0 || j < 0 || i >= W || j >= H) continue; const o = (j * W + i) * 4, l = (rgba[o] * .3 + rgba[o + 1] * .59 + rgba[o + 2] * .11) / 255; n++; a += l; b += l * l; }
     return n < 50 ? 0 : Math.sqrt(Math.max(0, b / n - (a / n) ** 2));
   };
+  // molle = foto rimpicciolita o compressa (JPEG): le righe sono più deboli e attorno c'è rumore.
+  const TOLL = { riga: 9, liscio: 12, largo: .55, fianco: .4 }, molle = (si) => { TOLL.riga = si ? 6 : 9; TOLL.liscio = si ? 24 : 12; TOLL.largo = si ? .8 : .55; TOLL.fianco = si ? .7 : .4; };
   // Tra due oggetti diversi c'è sempre la riga: ai lati il fondo è liscio e in mezzo cambia colore. Dentro un oggetto grande no.
   // Ritorna la parte di confine con la riga (0..1).
   function riga(rgba, W, H, x, y, P, giu, lungo = P) {
@@ -85,8 +87,8 @@
       let si = 0, n = 0;
       for (let t = lungo * .08; t < lungo * .92; t += passo) {
         const X = Math.round(giu ? x + t : x + k), Y = Math.round(giu ? y + k : y + t), c = L(X, Y); n++;
-        const a = giu ? L(X, Y - q) : L(X - q, Y), b = giu ? L(X, Y + q) : L(X + q, Y); if (Math.abs(c - a) < 9 && Math.abs(c - b) < 9) continue;
-        const a2 = giu ? L(X, Y - q2) : L(X - q2, Y), b2 = giu ? L(X, Y + q2) : L(X + q2, Y); if (Math.abs(a - a2) < 12 && Math.abs(b - b2) < 12) si++;
+        const a = giu ? L(X, Y - q) : L(X - q, Y), b = giu ? L(X, Y + q) : L(X + q, Y); if (Math.abs(c - a) < TOLL.riga && Math.abs(c - b) < TOLL.riga) continue;
+        const a2 = giu ? L(X, Y - q2) : L(X - q2, Y), b2 = giu ? L(X, Y + q2) : L(X + q2, Y); if (Math.abs(a - a2) < TOLL.liscio && Math.abs(b - b2) < TOLL.liscio) si++;
       }
       best = Math.max(best, si / n);
     }
@@ -96,7 +98,7 @@
   function aggancia(rgba, W, H, p, giri = 4) {
     const L = (X, Y) => { X = X < 0 ? 0 : X >= W ? W - 1 : X; Y = Y < 0 ? 0 : Y >= H ? H - 1 : Y; const o = (Y * W + X) * 4; return rgba[o] + rgba[o + 1] + rgba[o + 2]; };
     const P0 = p.P, q = Math.max(2, Math.round(P0 * .03)), q2 = q + Math.max(1, Math.round(P0 * .02)), N = 16;
-    const passo = (X, Y, giu) => { const c = L(X, Y), a = giu ? L(X, Y - q) : L(X - q, Y), b = giu ? L(X, Y + q) : L(X + q, Y); if (Math.abs(c - a) < 9 && Math.abs(c - b) < 9) return 0; return Math.abs(a - (giu ? L(X, Y - q2) : L(X - q2, Y))) < 12 && Math.abs(b - (giu ? L(X, Y + q2) : L(X + q2, Y))) < 12 ? 1 : 0; };
+    const passo = (X, Y, giu) => { const c = L(X, Y), a = giu ? L(X, Y - q) : L(X - q, Y), b = giu ? L(X, Y + q) : L(X + q, Y); if (Math.abs(c - a) < TOLL.riga && Math.abs(c - b) < TOLL.riga) return 0; return Math.abs(a - (giu ? L(X, Y - q2) : L(X - q2, Y))) < TOLL.liscio && Math.abs(b - (giu ? L(X, Y + q2) : L(X + q2, Y))) < TOLL.liscio ? 1 : 0; };
     // Prima i lati: la fase giusta è quella dove cadono più righe verticali.
     { const v = new Float32Array(Math.ceil(P0) + 2), ys = []; for (let y = Math.max(8, p.y0); y < Math.min(H - 8, p.y0 + p.righe * P0); y += Math.max(3, p.righe * P0 / 90)) ys.push(Math.round(y));
       const da = p.x0 - P0 / 2; for (let d = 0; d < v.length; d++) for (let c = 0; c <= p.col; c++) { const X = Math.round(da + d + c * P0); if (X > 8 && X < W - 8) for (const y of ys) v[d] += passo(X, y, false); }
@@ -122,7 +124,7 @@
     // Colonne vere: ci si allarga (o si stringe) finché sopra e sotto le caselle ci sono le righe.
     const x0 = p.x0 + bx.d, colonna = (c) => { let s = 0; for (let r = 0; r <= righe; r++) for (let t = 0; t < 8; t++) { const X = Math.round(x0 + (c + .1 + .8 * t / 7) * P), Y = Math.round(y0 + r * P - .5); if (X < 0 || X >= W) return 0; s += Math.max(passo(X, Y, true), passo(X, Y + 1, true), passo(X, Y - 1, true)); } return s / (8 * (righe + 1)); };
     const fianco = (c) => { let m = 0; for (let d = -2; d <= 2; d++) { let s = 0; for (let r = 0; r < righe; r++) for (let t = 0; t < 8; t++) s += passo(Math.round(x0 + c * P - .5) + d, Math.round(y0 + (r + .1 + .8 * t / 7) * P), false); m = Math.max(m, s / (8 * righe)); } return m; };
-    let c0 = 0, c1 = p.col - 1; while (c0 < c1 && colonna(c0) < .4) c0++; while (c1 > c0 && colonna(c1) < .4) c1--; while (c0 > -8 && colonna(c0 - 1) > .55 && fianco(c0 - 1) > .4) c0--; while (c1 < 14 && colonna(c1 + 1) > .55 && fianco(c1 + 2) > .4) c1++;
+    let c0 = 0, c1 = p.col - 1; while (c0 < c1 && colonna(c0) < .4) c0++; while (c1 > c0 && colonna(c1) < .4) c1--; while (c0 > -8 && colonna(c0 - 1) > TOLL.largo && fianco(c0 - 1) > TOLL.fianco) c0--; while (c1 < 14 && colonna(c1 + 1) > TOLL.largo && fianco(c1 + 2) > TOLL.fianco) c1++;
     return { P, x0: x0 + c0 * P, y0, righe, col: c1 - c0 + 1, sy: best.s / (righe + 1) + .3, sx: forzaX };
   }
   // Blocchi di un pannello: caselle piene unite dove manca la riga. { c, r, nx, ny }
@@ -161,7 +163,7 @@
   // ---------- tutto insieme ----------
   // Pannelli di uno schermo. attese = passi probabili in pixel; se non bastano e tutte = true si provano tutte le grandezze.
   // parte/parti: la ricerca di tutte le grandezze si divide tra i worker; ritorna { ps, f }.
-  function griglie(rgba, W, H, attese, tutte, parte = 0, parti = 1) {
+  function griglie(rgba, W, H, attese, tutte, parte = 0, parti = 1, ritaglio = false) {
     const prova = (P, min, giri) => {
       const k = Math.max(1, Math.round(P / 50)), l = lucek(k), b = bordik(k, P), out = [];
       // Prima i pannelli larghi sei caselle; poi, solo se ce n'è almeno uno, eventuali contenitori più stretti (devono essere perfetti).
@@ -179,16 +181,16 @@
     for (const P of attese) { const ps = prova(P, .62, 4), q = forza(ps); if (q > f) { f = q; best = ps; } if (f > 45) return best; } // 45 = almeno una trentina di caselle ben disegnate
     if (!tutte) return best;
     // A metà del passo vero una riga su due manca; al doppio ci sono tutte: a parità vince il passo più piccolo.
-    const bonta = (ps) => ps.reduce((a, p) => a + p.col * p.righe * p.P ** 1.5 * (p.sx * p.sy) ** 2, 0); let n = 0; best = []; f = 0;
-    for (let P = Math.max(26, H * .032); P < Math.min(H * .13, W * .075); P *= 1.018) { if (n++ % parti !== parte) continue; const ps = prova(P, .75, 8), q = bonta(ps); if (q > f) { f = q; best = ps; } }
-    best.f = f; return best;
+    const bonta = (ps) => ps.reduce((a, p) => a + p.col * p.righe * p.P ** 1.5 * (p.sx * p.sy) ** 2, 0); const giro = []; let n = 0; best = []; f = 0;
+    for (let P = Math.max(26, H * .032); P < (ritaglio ? Math.min(H * .4, W * .17) : Math.min(H * .13, W * .075)); P *= 1.018) { if (n++ % parti !== parte) continue; const ps = prova(P, .75, 8), q = bonta(ps); if (q > f) { f = q; best = ps; } if (q) giro.push({ f: q, passo: ps[0].P }); }
+    best.f = f; best.giro = giro.sort((a, b) => b.f - a.f).slice(0, 4); return best;
   }
   // Equipment e Pouch, a destra della borsa: posizioni in caselle rispetto al suo angolo. k = grandezza del disegno, solo = quali icone.
   const POSTI = [
-    { cx: 8.059, cy: .854, w: 3.605, h: 1.733, k: 1, gruppo: 'weapons' }, { cx: 8.059, cy: 2.741, w: 3.605, h: 1.733, k: 1, gruppo: 'weapons' },
+    { cx: 8.059, cy: .854, w: 3.605, h: 1.733, k: 1, prove: [1, .96, .92, .89], gruppo: 'weapons' }, { cx: 8.059, cy: 2.741, w: 3.605, h: 1.733, k: 1, prove: [1, .96, .92, .89], gruppo: 'weapons' },
     { cx: 7.126, cy: 4.618, w: 1.738, h: 1.738, k: .8525, solo: 'vest' }, { cx: 8.983, cy: 4.618, w: 1.738, h: 1.738, k: .8525, solo: 'backpack' },
     { cx: 6.963, cy: 6.997, w: 1.422, h: 1.975, k: 1.147, solo: 'belt' },
-    ...[[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => ({ cx: 8.38 + a, cy: 6.51 + b, w: 1, h: 1, k: 1 })),
+    ...[[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => ({ cx: 8.38 + a, cy: 6.51 + b, w: 1, h: 1, k: .88 })),
   ];
   function posti(rgba, W, H, p) {
     const P = p.P, riquadro = (q, r) => { const x = p.x0 + (q.cx - q.w / 2) * P, y = p.y0 + (r + q.cy - q.h / 2) * P, w = q.w * P, h = q.h * P; if (x + w > W || y + h > H) return 0; return Math.min(riga(rgba, W, H, x, y, P, true, w), riga(rgba, W, H, x, y + h, P, true, w), riga(rgba, W, H, x, y, P, false, h), riga(rgba, W, H, x + w, y, P, false, h)); };
@@ -200,37 +202,47 @@
   function zone(rgba, W, H, attese, tutte) {
     const ps = griglie(rgba, W, H, attese, tutte), out = [];
     ps.forEach((p, pan) => {
+      const pp = posti(rgba, W, H, p);
       for (const b of blocchi(rgba, W, H, p)) out.push({ x: b.x, y: b.y, w: b.nx * p.P, h: b.ny * p.P, nx: b.nx, ny: b.ny, u: p.P / CELLA, P: p.P, pan });
-      for (const q of posti(rgba, W, H, p)) if (moto(rgba, W, H, q.x + q.w / 2 - p.P / 2, q.y + q.h / 2 - p.P / 2, p.P) > .03) out.push({ ...q, P: p.P, pan, nx: 1, ny: 1 });
+      for (const q of pp) if (moto(rgba, W, H, q.x + q.w / 2 - p.P / 2, q.y + q.h / 2 - p.P / 2, p.P) > .03) out.push({ ...q, P: p.P, pan, nx: 1, ny: 1 });
     });
-    return { pannelli: ps, zone: out };
+    // I posti di Equipment e Pouch vincono su un'eventuale griglietta trovata nello stesso punto.
+    const fissi = out.filter((z) => z.slot), sopra = (z) => fissi.some((q) => z.x < q.x + q.w - z.P * .3 && z.x + z.w > q.x + z.P * .3 && z.y < q.y + q.h - z.P * .3 && z.y + z.h > q.y + z.P * .3);
+    return { pannelli: ps, zone: out.filter((z) => z.slot || !sopra(z)), forza: ps.reduce((a, p) => a + p.col * p.righe * p.sx * p.sy, 0) };
   }
   const BUONO = .78, FORSE = .72;
   // Più grande vince a parità di punti: una parte non batte il tutto.
   const peso = (v) => v.s + .03 * Math.min(2, Math.sqrt(v.w * v.h) / (124 * v.z.u));
   function migliore(rgba, W, H, z, icone, opz) {
     const adatte = z.solo ? icone.filter((i) => i.id.startsWith(z.solo)) : z.gruppo ? icone.filter((i) => i.gruppo === z.gruppo) : icone;
-    return leggi(rgba, W, H, z, z.u, adatte, opz).map((v) => ({ ...v, z, cella: [z.x, z.y, z.w, z.h] })).sort((a, b) => peso(b) - peso(a))[0] || null;
+    return (z.prove || [1]).flatMap((k) => leggi(rgba, W, H, z, z.u * k, adatte, opz)).map((v) => ({ ...v, z, cella: [z.x, z.y, z.w, z.h] })).sort((a, b) => peso(b) - peso(a))[0] || null;
   }
   const parte = (z, i, j, nx, ny) => ({ ...z, x: z.x + i * z.P, y: z.y + j * z.P, w: nx * z.P, h: ny * z.P, nx, ny });
-  // Primo giro: la zona così com'è.
-  function primo(rgba, W, H, z, icone) {
-    const v = migliore(rgba, W, H, z, icone); if (!v || v.s < BUONO) return { z, v, ok: null };
-    // Un disegno molto più piccolo del blocco: forse sono più oggetti attaccati.
-    if (!z.slot && (Math.ceil(v.w / z.P - .04) < z.nx || Math.ceil(v.h / z.P - .04) < z.ny)) { const t = taglia(rgba, W, H, z, icone); if (t.length > 1) return { z, v, ok: t }; }
+  // Un disegno molto più piccolo del blocco: forse sono più oggetti attaccati, o un blocco sbagliato.
+  const lato = (v, z) => [Math.ceil(v.w / z.P - .04), Math.ceil(v.h / z.P - .04)], largo = (v, z) => { const [x, y] = lato(v, z); return x < z.nx - 1 || y < z.ny - 1; }; // due caselle vuote attorno al disegno: non succede mai
+  function accetta(rgba, W, H, z, v, icone) {
+    const [mx, my] = lato(v, z);
+    if (!z.slot && (mx < z.nx || my < z.ny)) { const t = taglia(rgba, W, H, z, icone); if (t.length > 1 || (t.length && largo(v, z))) return { z, v, ok: t, resto: avanzi(rgba, W, H, z, t) }; if (largo(v, z)) return { z, v, ok: null }; }
     return { z, v, ok: [v] };
   }
+  // Primo giro: la zona così com'è.
+  function primo(rgba, W, H, z, icone) { const v = migliore(rgba, W, H, z, icone); return v && v.s >= BUONO ? accetta(rgba, W, H, z, v, icone) : { z, v, ok: null }; }
   // Tutti i ritagli di un blocco: restano i migliori che non si pestano.
   function taglia(rgba, W, H, z, icone) {
     const pezzi = [], presi = new Set();
-    for (let ny = 1; ny <= z.ny; ny++) for (let nx = 1; nx <= z.nx; nx++) if (nx < z.nx || ny < z.ny) for (let j = 0; j + ny <= z.ny; j++) for (let i = 0; i + nx <= z.nx; i++) { const e = migliore(rgba, W, H, parte(z, i, j, nx, ny), icone, { quanti: 6 }); if (e && e.s >= BUONO) pezzi.push({ ...e, i, j }); }
+    for (let ny = 1; ny <= z.ny; ny++) for (let nx = 1; nx <= z.nx; nx++) if (nx < z.nx || ny < z.ny) for (let j = 0; j + ny <= z.ny; j++) for (let i = 0; i + nx <= z.nx; i++) { const e = migliore(rgba, W, H, parte(z, i, j, nx, ny), icone, { quanti: 6 }); if (e && e.s >= BUONO && !largo(e, e.z)) pezzi.push({ ...e, i, j }); }
     return pezzi.sort((a, b) => peso(b) - peso(a)).filter((e) => { const c = []; for (let j = 0; j < e.z.ny; j++) for (let i = 0; i < e.z.nx; i++) c.push(`${e.i + i},${e.j + j}`); if (c.some((k) => presi.has(k))) return false; c.forEach((k) => presi.add(k)); return true; });
+  }
+  // Le caselle piene del blocco rimaste fuori dai ritagli: potrebbero essere pezzi di oggetti vicini.
+  function avanzi(rgba, W, H, z, t) {
+    const out = []; for (let j = 0; j < z.ny; j++) for (let i = 0; i < z.nx; i++) if (!t.some((e) => i >= e.i && i < e.i + e.z.nx && j >= e.j && j < e.j + e.z.ny)) { const q = parte(z, i, j, 1, 1); if (moto(rgba, W, H, q.x, q.y, z.P) > .055) out.push(q); }
+    return out;
   }
   // Secondo giro, solo per chi non ha convinto: più icone, grandezze un filo diverse, ritagli.
   function secondo(rgba, W, H, { z, v }, icone) {
     const w = [v, migliore(rgba, W, H, z, icone, { quanti: 40, ritocchi: [1, .97, 1.03] })].filter(Boolean).sort((a, b) => peso(b) - peso(a))[0] || null;
-    if (w && w.s >= BUONO) return { z, v: w, ok: [w] };
-    if (z.nx * z.ny > 1 && !z.slot) { const t = taglia(rgba, W, H, z, icone); if (t.length) return { z, v: w, ok: t }; }
+    if (w && w.s >= BUONO) return accetta(rgba, W, H, z, w, icone);
+    if (z.nx * z.ny > 1 && !z.slot) { const t = taglia(rgba, W, H, z, icone); if (t.length) return { z, v: w, ok: t, resto: avanzi(rgba, W, H, z, t) }; }
     return { z, v: w, ok: null };
   }
   // Il regista. esegui(nome, lista) fa girare una delle funzioni qui sopra su ogni voce (nei worker, in parallelo).
@@ -238,7 +250,7 @@
     let r = await esegui('primo', zs); const noti = ps.map(() => 0), conta = () => { noti.fill(0); for (const e of r) if (e.ok) noti[e.z.pan] += e.ok.length; }; conta();
     // Un pannello senza neanche un oggetto riconosciuto è un pezzo di interfaccia o di sfondo: non ci si perde tempo.
     const da = r.filter((e) => !e.ok && noti[e.z.pan]); if (da.length) { const n = await esegui('secondo', da); r = r.filter((e) => !da.includes(e)).concat(n); conta(); }
-    let ok = r.flatMap((e) => e.ok || []); const dubbi = r.filter((e) => !e.ok && !e.z.slot && noti[e.z.pan]);
+    let ok = r.flatMap((e) => e.ok || []); const dubbi = [...r.filter((e) => !e.ok && !e.z.slot && noti[e.z.pan]), ...r.flatMap((e) => (e.resto || []).map((z) => ({ z, v: null })))];
     if (dubbi.length > 0) {
       const occupate = ok.map((v) => ({ pan: v.z.pan, c: v.cella })), libera = (q) => { const p = ps[q.pan], m = q.P * .3; return q.x > p.x0 - m && q.y > p.y0 - m && q.x + q.w < p.x0 + p.col * p.P + m && q.y + q.h < p.y0 + p.righe * p.P + m && !occupate.some(({ pan, c }) => pan === q.pan && c[0] < q.x + q.w - m && c[0] + c[2] > q.x + m && c[1] < q.y + q.h - m && c[1] + c[3] > q.y + m); };
       const liste = dubbi.map(({ z }) => { const l = []; for (let ny = 1; ny <= 3; ny++) for (let nx = 1; nx <= 4; nx++) for (let j = 1 - ny; j <= 0; j++) for (let i = 1 - nx; i <= 0; i++) { const q = parte(z, i, j, nx, ny); if (nx * ny > 1 && libera(q)) l.push(q); } return l; });
@@ -250,6 +262,11 @@
     return ok;
   }
   const contorno = (rgba, W, H, z) => Math.min(riga(rgba, W, H, z.x, z.y, z.P, true, z.w), riga(rgba, W, H, z.x, z.y + z.h, z.P, true, z.w), riga(rgba, W, H, z.x, z.y, z.P, false, z.h), riga(rgba, W, H, z.x + z.w, z.y, z.P, false, z.h));
+  // Quanto è credibile una lettura: n = oggetti riconosciuti meno mezzo punto per ogni dubbio; sicura = quasi tutte le caselle piene, e bene.
+  function giudizio(r, zone) {
+    const si = r.filter((v) => v.id), media = si.reduce((a, v) => a + v.s, 0) / (si.length || 1), piene = zone.filter((z) => !z.slot).length;
+    return { n: si.reduce((a, v) => a + v.s, 0) - (r.length - si.length) * .5, sicura: si.length >= 3 && media >= .85 && si.length >= piene * .8 };
+  }
   const LAVORI = { primo, secondo };
-  G.Veloce = { CELLA, luce, bordi, pannelli, aggancia, blocchi, griglie, zone, prepara, leggi, contorno, LAVORI, tutto };
+  G.Veloce = { molle, riga, CELLA, luce, bordi, pannelli, aggancia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, LAVORI, tutto };
 })(typeof self !== 'undefined' ? self : globalThis);
