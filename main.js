@@ -16,7 +16,7 @@ app.setAppUserModelId('com.robrunloot.app');
 app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer'); // foto e icone condivise tra i worker senza copiarle
 protocol.registerSchemesAsPrivileged([{ scheme: 'loot', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
-const DATI = path.join(app.getPath('userData'), 'dati'), SCATTI = path.join(DATI, 'scatti'), CONFIG = path.join(DATI, 'config.json'), IMPARATE = path.join(DATI, 'imparate'), EXTRA = path.join(ROOT, 'assets', 'extra');
+const DATI = path.join(app.getPath('userData'), 'dati'), SCATTI = path.join(DATI, 'scatti'), CONFIG = path.join(DATI, 'config.json'), IMPARATE = path.join(DATI, 'imparate'), CASSE = path.join(DATI, 'casse.json'), EXTRA = path.join(ROOT, 'assets', 'extra');
 fs.mkdirSync(SCATTI, { recursive: true }); fs.mkdirSync(IMPARATE, { recursive: true });
 const CAT = datiLib.crea(DATI);
 const MAX_SCATTI = 20, ORE = 3 * 3600 * 1000;
@@ -119,7 +119,9 @@ ipcMain.on('trovato', () => { if (config.davanti) mostra(); else if (win && !win
 ipcMain.on('chiudiSopra', chiudiSopra);
 
 // Il tasto è un interruttore: mostra, togli, mostra, togli. Ogni volta che mostra rilegge lo schermo di quel momento.
-let inArrivo = false, ripensato = false;
+// cassaViva = si sta fotografando una cassa a pezzi (scheda Casse): il tasto fa solo la foto, sullo schermo non compare niente.
+let inArrivo = false, ripensato = false, cassaViva = false;
+ipcMain.on('cassa', (_e, on) => { cassaViva = !!on; if (cassaViva) chiudiSopra(); });
 async function daTasto({ zitto = false } = {}) {
   if (foglio) return chiudiSopra();
   if (inArrivo) { ripensato = true; return; } // premuto di nuovo prima che la foto compaia: si lascia perdere
@@ -128,6 +130,7 @@ async function daTasto({ zitto = false } = {}) {
     // Se l'app è in primo piano si toglie un attimo: si vuole fotografare il gioco, non lei.
     const mia = win?.isFocused();
     if (mia) { win.hide(); await new Promise((r) => setTimeout(r, 350)); }
+    if (cassaViva) { await scatta({ zitto: true }); if (mia) win.showInactive(); return; }
     const s = await scatta({ zitto });
     if (ripensato) { if (mia) win.showInactive(); return; }
     if (s && config.sopra) { torna = mia; apriSopra(s); return; }
@@ -136,7 +139,7 @@ async function daTasto({ zitto = false } = {}) {
   } finally { inArrivo = false; }
 }
 // Alt sinistro si guarda solo quando davanti c'è il gioco (dal titolo della finestra) o la nostra foto. Si fotografa e si comincia a leggere appena si preme: quando si lascia è quasi tutto pronto.
-function anticipa(f) { if (!f) return null; const s = usa(f, true, true); if (config.sopra) apriSopra(s); return s; }
+function anticipa(f) { if (!f) return null; const s = usa(f, true, true); if (config.sopra && !cassaViva) apriSopra(s); return s; }
 function conferma(s) { manda('conferma', { id: s.id, ok: true }); if (foglio?.scatto === s.id) { foglio.attesa = false; scopri(foglio); } }
 function annulla(s) { manda('conferma', { id: s.id, ok: false }); manda('ferma'); if (foglio?.scatto === s.id) ricicla(foglio); elimina(s.id); }
 const nelGioco = () => /^rob ?run$/i.test(WIN.titolo().trim());
@@ -203,7 +206,7 @@ ipcMain.on('installa', installa);
 
 // ---------- IPC ----------
 ipcMain.handle('stato', () => ({
-  versione: VER, imparate: imparate(), config, tastoOk, agg: statoAgg, catalogo: CAT.leggi(), storia: storia(),
+  versione: VER, imparate: imparate(), config, tastoOk, agg: statoAgg, catalogo: CAT.leggi(), storia: storia(), casse: casse(),
   schermi: screen.getAllDisplays().map((d, i) => ({ id: String(d.id), nome: `Schermo ${i + 1}`, dim: `${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}` })),
   avvio: app.isPackaged ? app.getLoginItemSettings().openAtLogin : null,
 }));
@@ -223,12 +226,15 @@ ipcMain.handle('scatta', async () => { // dal pulsante: l'app si toglie di mezzo
 });
 const immagine = (buf) => { const i = nativeImage.createFromBuffer(Buffer.from(buf)); return i.isEmpty() ? null : i.toPNG(); };
 ipcMain.handle('importa', (_e, buf) => { const p = immagine(buf); return p ? salva(p) : null; });
-ipcMain.handle('apriFile', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Scegli uno screenshot', filters: [{ name: 'Immagini', extensions: ['png', 'jpg', 'jpeg'] }], properties: ['openFile'] });
+ipcMain.handle('apriFile', async (_e, tante) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Scegli uno screenshot', filters: [{ name: 'Immagini', extensions: ['png', 'jpg', 'jpeg'] }], properties: tante ? ['openFile', 'multiSelections'] : ['openFile'] });
   if (r.canceled) return null;
+  if (tante) return r.filePaths.slice(0, 15).map((f) => { const p = immagine(fs.readFileSync(f)); return p && salva(p); }).filter(Boolean);
   const p = immagine(fs.readFileSync(r.filePaths[0])); return p ? salva(p) : null;
 });
 ipcMain.handle('salvaRisultato', (_e, id, r) => { if (idOk(id) && (fresche.has(id) || fileScatto(id))) scrivi(path.join(SCATTI, `${id}.json`), r); });
+const casse = () => { try { const l = JSON.parse(fs.readFileSync(CASSE, 'utf8')); return Array.isArray(l) ? l : []; } catch { return []; } };
+ipcMain.handle('salvaCasse', (_e, l) => { if (Array.isArray(l)) scrivi(CASSE, l); });
 ipcMain.handle('eliminaScatto', (_e, id) => { if (idOk(id)) elimina(id); });
 ipcMain.handle('aggiorna', () => { aggiorna(); });
 ipcMain.on('finestra', (_e, c) => { if (!win) return; if (c === 'min') win.minimize(); else if (c === 'max') (win.isMaximized() ? win.unmaximize() : win.maximize()); else win.close(); });

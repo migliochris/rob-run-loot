@@ -9,6 +9,12 @@ Apri l'inventario in Rob Run, dai un tocco all'**Alt di sinistra** e vedi subito
 
 Un altro tocco e i riquadri spariscono. Alt+Tab e le altre combinazioni restano come sempre, e se l'inventario è chiuso non succede niente. Il tasto si cambia nelle Impostazioni.
 
+## Contare una cassa intera
+
+Nella pagina **Casse** premi **Nuova cassa**, apri la cassa nel gioco e fai una foto con il tasto. Scorri e rifalla, fino in fondo: l'app unisce le foto senza contare niente due volte. Poi vedi quali collection sono pronte e quanto valgono, cosa ti manca per le altre, e tutto quello che c'è dentro.
+
+Mentre fotografi una cassa sullo schermo non compare niente: senti solo un suono. Puoi anche usare foto già fatte, per esempio con Win+Stamp, e trascinarle tutte insieme nella finestra.
+
 ## Installare
 
 1. Scarica **Rob-Run-Loot-Setup** dall'[ultima versione](https://github.com/migliochris/rob-run-loot/releases/latest).

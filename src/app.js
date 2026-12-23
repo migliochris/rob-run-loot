@@ -181,7 +181,7 @@ async function pixel(s, im) {
 }
 let coda = Promise.resolve(), ultima = null; // ultima = la foto dello schermo più recente
 const leggi = (s, im) => (coda = coda.then(async () => {
-  if (s.schermo && ultima !== s && aperto !== s) { freschi.delete(s.id); return; } // nel frattempo ne è arrivata una più nuova
+  if (s.schermo && !s.cassa && ultima !== s && aperto !== s) { freschi.delete(s.id); return; } // nel frattempo ne è arrivata una più nuova
   if (s.r || !pronto) { if (!pronto) { sulloSchermo(s, 'Sto ancora scaricando le icone, riprova tra poco'); avviso('Sto ancora scaricando le icone: leggo lo screenshot appena finisco.'); } return; }
   const avanza = (p, t) => { if (aperto === s) { $('#lav-barra').style.width = `${Math.round(p * 100)}%`; $('#lav-testo').textContent = t; } };
   avanza(.1, 'Cerco gli oggetti…');
@@ -189,23 +189,24 @@ const leggi = (s, im) => (coda = coda.then(async () => {
   const serve = async () => !s.attesa || await s.attesa;
   const tieni = (r) => { s.r = { trovati: r.trovati, ms: r.ms, scala: r.scala, lettore: LETTORE }; };
   try {
-    const chiave = `${s.w}x${s.h}`, r = await Scanner.scansiona(await pixel(s, im), S.config.misure[chiave] || null, avanza, !s.schermo || !!S.rimisura, (p) => { tieni(p); sulloSchermo(s); }); S.rimisura = false;
-    if (!s.r?.mano) { tieni(r); if (!r.uguale && !(s.zitto && !r.trovati.some((t) => t.id))) sulloSchermo(s); }
+    const chiave = `${s.w}x${s.h}`, dati = await pixel(s, im), r = await Scanner.scansiona(dati, S.config.misure[chiave] || null, avanza, !s.schermo || !!S.rimisura, (p) => { tieni(p); if (!s.cassa) sulloSchermo(s); }); S.rimisura = false; if (s.cassa) s.dati = dati;
+    if (!s.r?.mano) { tieni(r); if (!s.cassa && !r.uguale && !(s.zitto && !r.trovati.some((t) => t.id))) sulloSchermo(s); }
     if (r.misurata && Math.abs((S.config.misure[chiave] || 0) / r.scala - 1) > .002) await salva({ misure: { ...S.config.misure, [chiave]: r.scala } });
     if (!await serve()) return;
-    if (aperto === s) { disegna(); inquadra(); } if (S.config.suono && s.r.trovati.some((t) => t.id)) suona();
+    if (aperto === s) { disegna(); inquadra(); } if (S.config.suono && !s.cassa && s.r.trovati.some((t) => t.id)) suona();
   } catch (e) {
     if (e.message === 'fermato') { if (!s.r && aperto === s) { aperto = null; document.body.classList.remove('scansiona'); disegna(); } if (aperto === s) { disegna(); inquadra(); } } // tolto dallo schermo prima della fine: si tiene quello che si è già letto
     else if (await serve()) { sulloSchermo(s, 'Non sono riuscito a leggere lo schermo'); avviso(`Non riesco a leggere lo screenshot: ${e.message}`, true); }
   }
   if (!await serve()) return;
-  if (s.r && !(s.zitto && !s.r.trovati.some((t) => t.id))) api.salvaRisultato(s.id, s.r);
+  if (s.r && !s.cassa && !(s.zitto && !s.r.trovati.some((t) => t.id))) api.salvaRisultato(s.id, s.r);
   if (aperto === s) { $('#lavoro').hidden = true; document.body.classList.remove('scansiona'); }
 }));
 const conferme = new Map(); api.suConferma(({ id, ok }) => { conferme.get(id)?.(ok); conferme.delete(id); });
 // Foto dello schermo appena fatta. Con Alt (zitto) l'app si muove solo se nella foto c'era davvero un inventario.
 async function arriva({ px, ...s }) {
   if (s.attesa) s.attesa = new Promise((r) => conferme.set(s.id, r));
+  if (Casse.viva) { freschi.set(s.id, px); return Casse.arriva(s); }
   ultima = s; freschi.clear(); freschi.set(s.id, px);
   if (!s.zitto) return apri(s);
   await leggi(s); if (s.attesa && !await s.attesa) return; // era Alt+Tab o simili: main.js ha già buttato la foto
@@ -215,9 +216,9 @@ async function arriva({ px, ...s }) {
   const p = S.storia[0], f = (r) => r.trovati.map((t) => `${t.id}${Math.round(t.x / 8)},${Math.round(t.y / 8)}`).sort().join(); if (p?.schermo && p.r && !p.r.mano && f(p.r) === f(s.r)) { S.storia.shift(); api.eliminaScatto(p.id); }
   if (ultima === s) apri(s); else S.storia.unshift(s);
 }
-function suona() {
+function suona(note = [[660, 0], [990, .09]]) {
   const a = suona.a ||= new AudioContext(), t = a.currentTime;
-  for (const [f, d] of [[660, 0], [990, .09]]) { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(.06, t + d + .01); g.gain.exponentialRampToValueAtTime(.0001, t + d + .22); o.connect(g).connect(a.destination); o.start(t + d); o.stop(t + d + .25); }
+  for (const [f, d] of note) { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(.06, t + d + .01); g.gain.exponentialRampToValueAtTime(.0001, t + d + .22); o.connect(g).connect(a.destination); o.start(t + d); o.stop(t + d + .25); }
 }
 
 // ---------- menu su un oggetto ----------
@@ -311,10 +312,10 @@ const ALT = 'AltSinistro', nomeDi = (t) => (t === ALT ? 'Alt sinistro' : t.repla
 
 // ---------- pagine, aggiornamento, comandi ----------
 function vai(p) {
-  for (const x of ['scan', 'coll', 'imp']) $(`#p-${x}`).hidden = x !== p;
+  for (const x of ['scan', 'casse', 'coll', 'imp']) $(`#p-${x}`).hidden = x !== p;
   document.querySelectorAll('#nav .seg').forEach((b) => { const on = b.dataset.pag === p; b.classList.toggle('attivo', on); b.setAttribute('aria-selected', on); });
   document.body.classList.toggle('lavora', p !== 'scan' || !!aperto);
-  if (p === 'coll' && CAT) disegnaCollection(); if (p === 'imp') disegnaImpostazioni(); if (p === 'scan') inquadra(true);
+  if (p === 'casse') Casse.disegna(); if (p === 'coll' && CAT) disegnaCollection(); if (p === 'imp') disegnaImpostazioni(); if (p === 'scan') inquadra(true);
 }
 function statoDati(t) {
   const a = $('#agg'); a.classList.toggle('gira', S.agg.inCorso); a.classList.toggle('err', !!S.agg.errore);
@@ -332,10 +333,10 @@ async function usa(cat, ricarica) {
   PER = new Map(CAT.oggetti.map((o) => [o.id, o])); DOVE = new Map();
   for (const c of CAT.collection) for (const p of c.pezzi) DOVE.set(p.id, [...(DOVE.get(p.id) || []), c]);
   statoDati(); if (ricarica || !pronto) { await Scanner.carica(CAT.oggetti, S.imparate); pronto = true; }
-  disegna(); if (!$('#p-coll').hidden) disegnaCollection();
+  disegna(); if (!$('#p-coll').hidden) disegnaCollection(); if (Casse.visibile()) Casse.disegna();
   if (aperto && !aperto.r) apri(aperto);
 }
-async function immagine(blob) { const s = await api.importa(await blob.arrayBuffer()); if (s) apri(s); else avviso('Questo file non è un\'immagine che so leggere.', true); }
+async function immagine(blob) { const s = await api.importa(await blob.arrayBuffer()); if (s) return Casse.visibile() ? Casse.daFoto(s) : void apri(s); else avviso('Questo file non è un\'immagine che so leggere.', true); }
 
 document.querySelectorAll('[data-win]').forEach((b) => { b.onclick = () => api.finestra(b.dataset.win); });
 document.querySelectorAll('#nav .seg').forEach((b) => { b.onclick = () => vai(b.dataset.pag); });
@@ -349,8 +350,8 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape') chiudiMenu(); });
 addEventListener('paste', (e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/')); if (f) immagine(f); else if (e.target.tagName !== 'INPUT') avviso('Negli appunti non c\'è un\'immagine.', true); });
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('trascina'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('trascina'); });
-addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('trascina'); const f = e.dataTransfer.files[0]; if (f) immagine(f); });
-api.suScatto(arriva); api.suFerma(() => Scanner.ferma());
+addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('trascina'); const f = [...e.dataTransfer.files]; if (Casse.visibile()) (async () => { for (const x of f.slice(0, 15)) await immagine(x); })(); else if (f[0]) immagine(f[0]); });
+api.suScatto(arriva); api.suFerma(() => { if (!Casse.viva) Scanner.ferma(); });
 api.suErrore((t) => avviso(t, true));
 api.suAvanza(({ t }) => { S.agg.inCorso = true; statoDati(t); });
 api.suCatalogo(async (m) => {
