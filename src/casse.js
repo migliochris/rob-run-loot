@@ -2,7 +2,9 @@
 const Casse = (() => {
   let scelta = null, viva = null, vista = 'mappa', sospesa = null, detto = null, sfoglia = false, sicuro = null;
   const lista = () => S.casse, cassa = (id = scelta) => lista().find((c) => c.id === id) || null;
-  const salva = () => api.salvaCasse(lista()), attiva = (id) => { viva = id; api.cassa(!!id); };
+  const salva = () => api.salvaCasse(lista()), PAUSA = 3 * 60000;
+  // Una cassa lasciata a metà non resta in corso per sempre: dopo un po' il tasto torna a mostrare i riquadri.
+  const attiva = (id) => { if (!!id !== !!viva) api.cassa(!!id); viva = id; clearTimeout(attiva.t); if (id) attiva.t = setTimeout(() => { attiva(null); sospesa = null; detto = null; if (visibile()) disegna(); }, PAUSA); };
   const info = (id) => ({ arma: PER.get(id)?.gruppo === 'weapons' });
   const visibile = () => !$('#p-casse').hidden;
   const btn = (testo, fn, classe = 'btn') => { const b = el('button', classe, testo); b.onclick = fn; return b; };
@@ -14,8 +16,8 @@ const Casse = (() => {
     let n = 1; while (lista().some((c) => c.nome === `Cassa ${n}`)) n++;
     const c = Cassa.nuova(String(Date.now()), `Cassa ${n}`); lista().push(c); scelta = c.id; sospesa = null; detto = null; attiva(c.id); salva(); return c;
   }
-  const NOTE = { ok: [[660, 0], [990, .09]], fine: [[660, 0], [880, .09], [1320, .18]], no: [[330, 0], [247, .16]] };
-  function esito(tipo, testo) { detto = { tipo, testo }; if (S.config.suono) suona(NOTE[tipo]); if (visibile()) disegna(); }
+  const NOTE = { ok: [[660, 0], [990, .09]], fine: [[660, 0], [880, .09], [1320, .18]] };
+  function esito(tipo, testo) { detto = { tipo, testo }; if (S.config.suono && NOTE[tipo]) suona(NOTE[tipo]); if (visibile()) disegna(); }
   // Totale contato da noi, confrontabile con quello del gioco solo se di ogni oggetto si sa il prezzo.
   function totale(c) {
     const s = Cassa.somma([c]); let v = s.soldi, sicuro = !s.dubbi; for (const [id, n] of s.pezzi) { const p = PER.get(id)?.prezzo; if (p) v += p * n; else sicuro = false; }
@@ -28,23 +30,27 @@ const Casse = (() => {
     return p.length > 1 ? `${p.slice(0, -1).join(', ')} e ${p[p.length - 1]}` : p[0];
   }
   function aggiungi(dati, r) {
-    const c = cassa(viva); if (!c) return;
+    const c = cassa(viva); if (!c) return; attiva(viva);
     const f = Cassa.foto(dati, r, info); if (!f) return esito('no', 'In questa foto non vedo una cassa aperta.');
     const e = Cassa.unisci(c, f); scelta = c.id;
-    if (e.esito === 'diversa') { sospesa = f; return esito('no', 'Questa foto non combacia con la cassa che stai fotografando.'); }
+    if (e.esito === 'diversa') { sospesa = f; return void esito('no', 'Questa foto non combacia con la cassa che stai fotografando.'); }
     if (e.esito === 'dove') return esito('no', 'Non capisco che punto della cassa è: lascia in vista almeno una fila già fotografata.');
     sospesa = null; salva();
-    if (intera(c)) return esito('fine', 'Cassa completa! Se vuoi, premi «Ho finito».');
+    if (intera(c)) return esito('fine', 'Cassa completa!');
     const agg = e.esito === 'uguale' ? 'Questa parte l\'avevo già.' : `${e.nuovi} ${e.nuovi === 1 ? 'oggetto aggiunto' : 'oggetti aggiunti'}.`;
     if (!c.righe) return esito('ok', `${agg} Nella foto non si vede la barra di scorrimento, quindi non so se la cassa continua.`);
-    esito('ok', e.esito === 'uguale' ? `Questa parte l'avevo già. Manca ${manca(c)}.` : `${e.nuovi} ${e.nuovi === 1 ? 'oggetto aggiunto' : 'oggetti aggiunti'}. Manca ${manca(c)}: scorri e fai un'altra foto.`);
+    esito(e.esito === 'uguale' ? 'gia' : 'ok', e.esito === 'uguale' ? `Questa parte l'avevo già. Manca ${manca(c)}.` : `${e.nuovi} ${e.nuovi === 1 ? 'oggetto aggiunto' : 'oggetti aggiunti'}. Manca ${manca(c)}: scorri e fai un'altra foto.`);
   }
-  // Foto fatta col tasto mentre si sta fotografando una cassa: niente finestre sopra il gioco, solo un suono. La foto poi si butta.
+  // Foto fatta col tasto mentre si fotografa una cassa. Se aggiunge qualcosa basta un suono e la foto si butta; se no torna true e si vedono i riquadri come sempre.
   async function arriva(s) {
-    s.cassa = true; await leggi(s); if (s.attesa && !await s.attesa) return;
-    if (s.r?.trovati.some((t) => t.id) && s.dati) aggiungi(s.dati, s.r); else if (pronto) esito('no', 'In questa foto non vedo una cassa aperta.');
-    s.dati = null; api.eliminaScatto(s.id);
+    const c = cassa(viva); if (c && intera(c)) { finita(); return true; } // già completa: il tasto torna quello di sempre
+    s.cassa = true; await leggi(s); s.cassa = false; const dati = s.dati; s.dati = null; if (s.attesa && !await s.attesa) return false;
+    if (!s.r?.trovati.some((t) => t.id) || !dati) { if (pronto) api.sopra({ id: s.id, vuoto: true }); api.eliminaScatto(s.id); return false; }
+    const prima = c && c.viste.length + c.oggetti.length, nome = c?.id; aggiungi(dati, s.r); const x = cassa(nome);
+    if (!x || x.viste.length + x.oggetti.length === prima) return true;
+    api.sopra({ id: s.id, vuoto: true }); api.eliminaScatto(s.id); if (intera(x)) finita(); return false;
   }
+  function finita() { attiva(null); sospesa = null; detto = null; sfoglia = false; if (visibile()) disegna(); }
   // Foto già fatta, incollata o aperta da un file.
   async function daFoto(s) {
     if (!cassa(viva)) nuova(); detto = { tipo: 'ok', testo: 'Leggo la foto…' }; disegna();
@@ -121,7 +127,7 @@ const Casse = (() => {
   }
   function acquisizione(c) {
     const d = el('div', 'acq'), t = el('div', 'acq-t'), tasto = nomeDi(S.config.tasto);
-    t.append(el('b', '', c.foto ? 'Continua a scorrere' : 'Apri la cassa nel gioco'), el('p', '', c.foto ? `Scorri un po' più in giù e ripremi ${tasto}. L'ordine non conta.` : `Premi ${tasto}, scorri e ripremilo, fino in fondo. Sullo schermo non compare niente: senti un suono per ogni foto riuscita, uno più basso se non va.`));
+    t.append(el('b', '', c.foto ? 'Continua a scorrere' : 'Apri la cassa nel gioco'), el('p', '', c.foto ? `Scorri un po' più in giù e ripremi ${tasto}. L'ordine non conta.` : `Premi ${tasto}, scorri e ripremilo, fino in fondo. Senti un suono per ogni foto aggiunta. Se una foto non aggiunge niente vedi i riquadri come sempre, e a cassa completa si chiude da sola.`));
     if (detto) t.append(el('p', `detto ${detto.tipo}`, detto.testo));
     if (sospesa) {
       const r = el('div', 'riga'), f = sospesa, metti = (x) => { Cassa.unisci(x, f); sospesa = null; detto = { tipo: 'ok', testo: `${x.oggetti.length} oggetti aggiunti.` }; salva(); disegna(); };

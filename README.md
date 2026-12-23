@@ -13,7 +13,7 @@ Un altro tocco e i riquadri spariscono. Alt+Tab e le altre combinazioni restano 
 
 Nella pagina **Casse** premi **Nuova cassa**, apri la cassa nel gioco e fai una foto con il tasto. Scorri e rifalla, fino in fondo: l'app unisce le foto senza contare niente due volte. Poi vedi quali collection sono pronte e quanto valgono, cosa ti manca per le altre, e tutto quello che c'è dentro.
 
-Mentre fotografi una cassa sullo schermo non compare niente: senti solo un suono. Puoi anche usare foto già fatte, per esempio con Win+Stamp, e trascinarle tutte insieme nella finestra.
+A ogni foto aggiunta senti un suono. Se una foto non aggiunge niente vedi i riquadri come sempre, e quando la cassa è completa si chiude da sola. Puoi anche usare foto già fatte, per esempio con Win+Stamp, e trascinarle tutte insieme nella finestra.
 
 ## Installare
 

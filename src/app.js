@@ -205,16 +205,18 @@ const leggi = (s, im) => (coda = coda.then(async () => {
 const conferme = new Map(); api.suConferma(({ id, ok }) => { conferme.get(id)?.(ok); conferme.delete(id); });
 // Foto dello schermo appena fatta. Con Alt (zitto) l'app si muove solo se nella foto c'era davvero un inventario.
 async function arriva({ px, ...s }) {
+  const cassa = !!Casse.viva;
   if (s.attesa) s.attesa = new Promise((r) => conferme.set(s.id, r));
-  if (Casse.viva) { freschi.set(s.id, px); return Casse.arriva(s); }
+  if (Casse.viva) { freschi.set(s.id, px); if (!await Casse.arriva(s)) return; } // non aggiunge niente alla cassa: riquadri come sempre
   ultima = s; freschi.clear(); freschi.set(s.id, px);
   if (!s.zitto) return apri(s);
-  await leggi(s); if (s.attesa && !await s.attesa) return; // era Alt+Tab o simili: main.js ha già buttato la foto
+  if (s.r) { sulloSchermo(s); api.salvaRisultato(s.id, s.r); if (S.config.suono) suona(); } else await leggi(s);
+  if (s.attesa && !await s.attesa) return; // era Alt+Tab o simili: main.js ha già buttato la foto
   if (!s.r || !s.r.trovati.some((t) => t.id)) { if (pronto) api.sopra({ id: s.id, vuoto: true }); api.eliminaScatto(s.id); return; }
   if (!S.config.sopra && ultima === s) api.trovato();
   // Uguale alla foto di prima (mostra, togli, mostra): nella storia ne basta una.
   const p = S.storia[0], f = (r) => r.trovati.map((t) => `${t.id}${Math.round(t.x / 8)},${Math.round(t.y / 8)}`).sort().join(); if (p?.schermo && p.r && !p.r.mano && f(p.r) === f(s.r)) { S.storia.shift(); api.eliminaScatto(p.id); }
-  if (ultima === s) apri(s); else S.storia.unshift(s);
+  if (ultima === s && !(cassa && Casse.viva)) apri(s); else S.storia.unshift(s); // con una cassa in corso si resta sulla sua pagina
 }
 function suona(note = [[660, 0], [990, .09]]) {
   const a = suona.a ||= new AudioContext(), t = a.currentTime;
