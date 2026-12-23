@@ -212,6 +212,13 @@
       return a - da === p.righe ? p : { ...p, y0: p.y0 + da * P, righe: a - da };
     });
   }
+  // Quante delle righe verticali di un pannello ci sono (0..1). Restano anche mentre la lista scorre, e spariscono appena l'inventario si chiude. Costa poco: si fa a ogni immagine.
+  function fili(rgba, W, H, { x0, P, col }, y0, y1) {
+    const L = (o) => rgba[o] + rgba[o + 1] + rgba[o + 2], q = Math.max(2, Math.round(P * .03)), q2 = q + Math.max(1, Math.round(P * .02)), N = 72; let s = 0;
+    for (let c = 0; c <= col; c++) { let b = 0; for (let d = -1; d <= 1; d++) { const X = Math.round(x0 + c * P - .5) + d; if (X < q2 || X >= W - q2) continue; let n = 0;
+      for (let t = 0; t < N; t++) { const o = (Math.min(H - 1, Math.round(y0 + (t + .5) * (y1 - y0) / N)) * W + X) * 4, v = L(o), a = L(o - q * 4), e = L(o + q * 4); if ((Math.abs(v - a) >= TOLL.riga || Math.abs(v - e) >= TOLL.riga) && Math.abs(a - L(o - q2 * 4)) < TOLL.liscio && Math.abs(e - L(o + q2 * 4)) < TOLL.liscio) n++; } b = Math.max(b, n / N); } s += b; }
+    return s / (col + 1);
+  }
   function zoneDi(rgba, W, H, ps) {
     ps = pareggia(rgba, W, H, ps);
     const out = [];
@@ -313,5 +320,5 @@
     return { n: si.reduce((a, v) => a + v.s, 0) - (r.length - si.length) * .5, sicura: si.length >= 3 && media >= .85 && si.length >= piene * .8 };
   }
   const LAVORI = { memoria, primo, secondo };
-  G.Veloce = { molle, riga, moto, CELLA, luce, bordi, pannelli, aggancia, pareggia, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, zoneDi, ricorda, impronta, distanza, LAVORI, tutto };
+  G.Veloce = { molle, riga, moto, CELLA, luce, bordi, pannelli, aggancia, pareggia, fili, blocchi, griglie, zone, prepara, leggi, contorno, giudizio, zoneDi, ricorda, impronta, distanza, LAVORI, tutto };
 })(typeof self !== 'undefined' ? self : globalThis);

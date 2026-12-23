@@ -1,10 +1,10 @@
 // Riquadri dal vivo: si guarda di continuo l'immagine della finestra del gioco (come fa Discord quando la condividi) e si dice
 // dove vanno i riquadri. A ogni cambiamento una lettura svelta, e intanto i riquadri seguono la lista che scorre; quando tutto sta fermo una lettura completa, che corregge.
 const Vivo = (() => {
-  const FPS = 30, CAMBIA = 5, CALMA = 250;  // CAMBIA = scarto medio di luce (su 255) per dire che una casella è cambiata
+  const FPS = 60, CAMBIA = 5, CALMA = 250, AVANTI = 38;  // CAMBIA = scarto medio di luce (su 255) per dire che una casella è cambiata
   let giro = 0, flusso = null, st = null, visti = '', ultima = null, disegnati = [];
   const dorme = (n) => new Promise((r) => setTimeout(r, n)), chiave = (t) => `${t.id}@${t.cella.map((n) => Math.round(n / 6)).join()}`;
-  const daCapo = () => ({ r: null, camp: null, mappa: null, letta: 0, dura: 0, ferma: 0, vera: '', dubbi: new Set(), lavoro: null, provata: 0, buf: [], k: 0 });
+  const daCapo = () => ({ r: null, camp: null, mappa: null, letta: 0, dura: 0, ferma: 0, vera: '', dubbi: new Set(), lavoro: null, provata: 0, buf: [], k: 0, fili: [], corsa: [], adesso: null });
   const nota = (im) => S.config.misure[`${im.width}x${im.height}`] || null;
 
   // ---------- immagini ----------
@@ -17,6 +17,11 @@ const Vivo = (() => {
     const q = Math.max(3, Math.round(H / 180)), x0 = Math.round(W * .2), w = Math.floor((W - x0) / q), h = Math.floor(H / q), v = new Uint8Array(w * h);
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { const o = ((y * q + (q >> 1)) * W + x0 + x * q + (q >> 1)) * 4; v[i] = (d[o] + 2 * d[o + 1] + d[o + 2]) >> 2; }
     return { v, q, x0, w, h };
+  }
+  // La fascia di schermo dove scorre la lista di un pannello: nove file, di solito a metà schermo; se no dove sta il pannello più alto.
+  function fascia(p, ps, H) {
+    const m = ps.filter((q) => q.col === 6 && q.righe >= 9)[0] || p, c = H / 2 - 4.6 * p.P; if (p.righe < 8) return [Math.max(0, p.y0), Math.min(H, p.y0 + p.righe * p.P)];
+    const su = Math.abs(m.y0 - c) < p.P * .6 ? c : m.y0; return [Math.max(0, su), Math.min(H, su + 9 * p.P)];
   }
   // Per ogni punto, in quale casella dei pannelli cade (0 = fuori).
   function mappa(c, ps, H) {
@@ -33,11 +38,25 @@ const Vivo = (() => {
     return { dentro, fuori: k[0] ? s[0] / k[0] : 0 };
   }
 
+  // ---------- l'inventario c'è ancora? ----------
+  // A ogni immagine si guardano le righe verticali tra le colonne: spariscono appena si chiude, senza aspettare una lettura.
+  const fili = (im, ps) => ps.map((p) => Veloce.fili(im.data, im.width, im.height, p, ...fascia(p, ps, im.height)));
+  const inPannello = (t, p) => { const x = t.cella[0] + t.cella[2] / 2, y = t.cella[1] + t.cella[3] / 2; return x > p.x0 && x < p.x0 + p.col * p.P && y > p.y0 - 5 * p.P && y < p.y0 + (p.righe + 5) * p.P; };
+  // Quello che resta di una lettura: null se non c'è più nessun pannello, senza gli oggetti dei pannelli spariti.
+  function resta(im, r, base) {
+    const ora = fili(im, r.pannelli), via = ora.map((v, i) => v < Math.max(.2, base[i] * .42)); if (!via.some(Boolean)) return r; if (via.every(Boolean)) return null;
+    const trovati = r.trovati.filter((t) => !t.cella || !r.pannelli.some((p, i) => via[i] && inPannello(t, p))); return trovati.length === r.trovati.length ? r : { ...r, trovati };
+  }
+  function chiuso(c) {
+    st.r = null; st.camp = c; st.mappa = st.base = st.prof = null; st.corsa = []; st.letta = 0; st.riposo = false; st.vera = '';
+    if (st.lavoro) { st.lavoro.nulla = true; if (st.lavoro.intera && !st.lavoro.via) { st.lavoro.via = true; Scanner.ferma(); } } mostra(null);
+  }
+
   // ---------- scorrimento ----------
   // Un profilo per colonna di ogni pannello, riga per riga: confrontando due profili si capisce di quanto è scorsa la lista (meno di 2 ms).
   function profili({ data: d, width: W, height: H }, ps) {
     return ps.map((p) => {
-      const alto = p.righe >= 8, y0 = Math.max(0, Math.round(alto ? H / 2 - 4.6 * p.P : p.y0)), y1 = Math.min(H, Math.round(alto ? H / 2 + 4.4 * p.P : p.y0 + p.righe * p.P)), h = y1 - y0, v = new Uint8Array(h * p.col);
+      [y0, y1] = fascia(p, ps, H).map(Math.round), h = y1 - y0, v = new Uint8Array(h * p.col);
       for (let c = 0; c < p.col; c++) { const xs = [.2, .32, .44, .56, .68, .8].map((q) => Math.min(W - 1, Math.round(p.x0 + (c + q) * p.P)) * 4); for (let y = 0; y < h; y++) { const a = (y0 + y) * W * 4; let t = 0; for (const x of xs) t += d[a + x] + 2 * d[a + x + 1] + d[a + x + 2]; v[y * p.col + c] = t / 24; } }
       return { v, y0, h, col: p.col, P: p.P, x0: p.x0 };
     });
@@ -50,9 +69,14 @@ const Vivo = (() => {
     return m < zero * .55 && m < 16 ? d : 0;
   }
   // La stessa lettura con i riquadri spostati di quanto è scorso ogni pannello. Chi esce dalla finestrella sparisce.
-  function segui(r, da, a) {
-    if (!da || !a || da.length !== a.length) return r; const d = da.map((p, i) => slitta(p, a[i])); if (!d.some(Boolean)) return r;
-    return { ...r, trovati: r.trovati.flatMap((t) => { if (!t.cella) return [t]; const x = t.cella[0] + t.cella[2] / 2, y = t.cella[1] + t.cella[3] / 2, i = da.findIndex((p) => x > p.x0 && x < p.x0 + p.col * p.P && y > p.y0 - p.P && y < p.y0 + p.h + p.P); if (i < 0 || !d[i]) return [t]; const c = [t.cella[0], t.cella[1] + d[i], t.cella[2], t.cella[3]]; return c[1] < da[i].y0 - 4 || c[1] + c[3] > da[i].y0 + da[i].h + 4 ? [] : [{ ...t, y: t.y + d[i], cella: c }]; }) };
+  function segui(r, da, a, corre = false) {
+    if (!da || !a || da.length !== a.length) return r; const d = da.map((p, i) => slitta(p, a[i])); if (corre) { const v = anticipa(d); for (let i = 0; i < d.length; i++) d[i] += v[i]; } if (!d.some(Boolean)) return r;
+    return { ...r, trovati: r.trovati.flatMap((t) => { if (!t.cella) return [t]; const x = t.cella[0] + t.cella[2] / 2, y = t.cella[1] + t.cella[3] / 2, i = da.findIndex((p) => x > p.x0 && x < p.x0 + p.col * p.P && y > p.y0 - p.P && y < p.y0 + p.h + p.P); if (i < 0 || !d[i]) return [t]; const c = [t.cella[0], t.cella[1] + d[i], t.cella[2], t.cella[3]]; const su = da[i].y0, giu = su + da[i].h; if (c[1] < su - 4) { c[3] -= su - c[1]; c[1] = su; } if (c[1] + c[3] > giu + 4) c[3] = giu - c[1]; return c[3] < da[i].P * .15 ? [] : [{ ...t, y: t.y + d[i], cella: c }]; }), corre: true };
+  }
+  // Tra l'immagine del gioco e i riquadri sullo schermo passa un attimo: se la lista corre da almeno due immagini, si va già dove sarà. Al primo scatto e da fermi no.
+  function anticipa(d) {
+    const t = performance.now(), l = st.corsa; l.push({ t, d: [...d] }); if (l.length > 3) l.shift(); if (l.length < 3 || l.some((x) => x.d.length !== d.length) || t - l[0].t > 160) return d.map(() => 0);
+    return d.map((_, i) => { const a = (l[1].d[i] - l[0].d[i]) / Math.max(8, l[1].t - l[0].t), b = (l[2].d[i] - l[1].d[i]) / Math.max(8, l[2].t - l[1].t); return a * b > 0 ? Math.round(Math.sign(b) * Math.min(Math.abs(a) * 1.4, Math.abs(b)) * AVANTI) : 0; });
   }
 
   // ---------- puntatore ----------
@@ -83,18 +107,19 @@ const Vivo = (() => {
     if (r) {
       if (intera) st.dubbi = new Set(r.trovati.filter((t) => t.cella && !t.certo).map(chiave));
       const buoni = r.trovati.filter((t) => t.cella && (t.certo || intera || st.dubbi.has(chiave(t))));
-      box = giudica({ trovati: buoni }).map((t) => { const [x, y, w, h] = casella(t).map((n) => Math.round(n * 10) / 10); return { x, y, w, h, v: t.v }; });
+      box = giudica({ trovati: buoni }).map((t) => { const [x, y, w, h] = casella(t).map((n) => Math.round(n * 10) / 10); return { x, y, w, h, v: t.v, id: t.id }; });
     }
     // Differenze di un pixel tra una lettura e l'altra non devono far tremare i riquadri.
-    if (box) box = box.map((b) => disegnati.find((o) => o.v === b.v && Math.abs(o.x - b.x) < 2.5 && Math.abs(o.y - b.y) < 2.5 && Math.abs(o.w - b.w) < 3 && Math.abs(o.h - b.h) < 3) || b).sort((a, b) => a.y - b.y || a.x - b.x); disegnati = box || [];
+    if (box) box = box.map((b) => (!r.corre && disegnati.find((o) => o.v === b.v && Math.abs(o.x - b.x) < 2.5 && Math.abs(o.y - b.y) < 2.5 && Math.abs(o.w - b.w) < 3 && Math.abs(o.h - b.h) < 3)) || b).sort((a, b) => a.y - b.y || a.x - b.x); disegnati = box || [];
     const d = box?.length ? { w: r.w, h: r.h, box } : null, f = JSON.stringify(d); if (f !== visti) { visti = f; api.riquadri(d); }
   }
   const firma = (r) => (r ? r.trovati.filter((t) => t.id && t.cella).map(chiave).sort().join('|') : '');
   // Finita una lettura. Intanto la lista può essere scorsa ancora: si mostra già spostata.
   function prendi(l, r) {
-    const { im, c, intera } = l; r = sottoMouse(im, r, st.r); const buona = !!r?.trovati.some((t) => t.id);
+    const { im, c, intera } = l; if (l.nulla) return; const base = r ? fili(im, r.pannelli) : []; if (r && st.adesso && st.adesso !== im && st.adesso.width === im.width) r = resta(st.adesso, r, base); // letto quando c'era ancora, e intanto si è chiuso
+    r = sottoMouse(im, r, st.r); const buona = !!r?.trovati.some((t) => t.id);
     st.uguale = firma(r) === firma(st.r); st.r = buona ? r : null; st.camp = c; st.mappa = buona ? mappa(c, r.pannelli, im.height) : null; st.letta = performance.now(); st.dura = intera ? st.dura : st.letta - l.t;
-    if (buona) ultima = r; if (intera) st.vera = buona ? firma(r) : ''; const prima = l.prof, ora = st.prof; st.base = buona ? profili(im, r.pannelli) : null; st.prof = st.base;
+    if (buona) ultima = r; if (intera) st.vera = buona ? firma(r) : ''; const prima = l.prof, ora = st.prof; st.base = buona ? profili(im, r.pannelli) : null; st.prof = st.base; st.fili = base; st.corsa = [];
     mostra(buona && !intera ? segui(r, prima, ora) : st.r, intera);
     if (intera && buona) {
       const k = `${im.width}x${im.height}`; if (r.misurata && Math.abs((S.config.misure[k] || 0) / r.scala - 1) > .002) salva({ misure: { ...S.config.misure, [k]: r.scala } });
@@ -111,10 +136,11 @@ const Vivo = (() => {
   // ---------- giro ----------
   // Un'immagine nuova: decide se e come leggerla.
   function passo(im) {
-    const ora = performance.now(), c = campiona(im), prima = st.prima, l = st.lavoro; st.prima = c;
+    const ora = performance.now(), c = campiona(im), prima = st.prima, l = st.lavoro; st.prima = c; st.adesso = im;
     if (st.r) {
+      const q = resta(im, st.r, st.fili); if (!q) return chiuso(c); if (q !== st.r) { st.r = q; mostra(q, false); }
       const d = scarto(st.camp, c, st.mappa), mosso = d.dentro || !!(prima && scarto(prima, c, st.mappa).dentro); if (mosso) st.ferma = ora; st.prof = d.dentro ? profili(im, st.r.pannelli) : st.base;
-      if (d.dentro) { const q = segui(st.r, st.base, st.prof); if (q !== st.r) mostra(q, false); }
+      if (d.dentro) { const q = segui(st.r, st.base, st.prof, true); if (q !== st.r) mostra(q, false); }
       if (l) { if (l.intera && !l.via && scarto(l.c, c, st.mappa).dentro) { l.via = true; Scanner.ferma(); } return; }
       // Se le ultime letture non hanno cambiato niente (lo sfondo che si muove, il mouse che passa) si rallenta.
       if (d.dentro ? ora - st.letta > (st.uguale ? Math.max(120, st.dura * 3) : 0) : d.fuori > CAMBIA && ora - st.letta > Math.max(400, st.dura * 5)) return void leggiOra(im, c, false);
