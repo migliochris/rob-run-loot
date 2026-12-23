@@ -93,7 +93,7 @@ function preparaSopra() {
   const f = scorta = new BrowserWindow({ ...screen.getPrimaryDisplay().bounds, frame: false, show: false, resizable: false, thickFrame: false, backgroundColor: '#000000', title: 'Rob Run Loot', icon: path.join(ROOT, 'assets', 'icon.png'), webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   f.setMenu(null); f.esito = null; f.scatto = null;
   f.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); f.webContents.on('will-navigate', (e) => e.preventDefault());
-  f.on('blur', () => { if (foglio === f && f.davanti && !PROVA) chiudiSopra(); });
+  f.on('blur', () => perso(f));
   f.on('closed', () => { if (foglio === f) foglio = null; if (scorta === f) scorta = null; });
   f.carica = f.loadURL('loot://app/src/schermo.html').catch(() => {});
 }
@@ -109,13 +109,29 @@ function scopri(f) {
   if (PROVA) { f.setOpacity(0); f.setIgnoreMouseEvents(true); f.showInactive(); } else porta(f);
   setTimeout(preparaSopra, 300); // la prossima è già pronta quando questa si chiude
 }
-// A volte Windows lascia la finestra dietro al gioco: si controlla e si riprova. Se proprio non va si chiude, così il prossimo Alt riparte da capo.
-function porta(f, n = 0) {
+// Windows può rifiutare il primo piano (con Alt il tasto non arriva a noi) e il gioco può riprenderselo. Per farsi vedere però non serve:
+// la finestra passa un attimo tra quelle «in primo piano» e torna subito normale, così resta sopra il gioco. Se arriva anche il fuoco, meglio.
+function alza(f) { f.setAlwaysOnTop(true, 'screen-saver'); f.showInactive(); f.moveTop(); f.setAlwaysOnTop(false); }
+function porta(f, n = 0, era = WIN.fronte()) {
   if (foglio !== f || f.isDestroyed()) return;
-  if (n && (!WIN.ok || WIN.davanti(f.getNativeWindowHandle()))) { f.davanti = true; return; }
-  if (n > 14) return chiudiSopra();
-  if (n === 3 || n === 9) { f.minimize(); f.restore(); } // riaprirla da ridotta a icona è il modo che Windows accetta quasi sempre
-  f.show(); f.moveTop(); f.focus(); setTimeout(porta, n ? 40 : 15, f, n + 1);
+  if (!n) { f.mostrata = Date.now(); alza(f); }
+  else if (!WIN.ok || WIN.davanti(f.getNativeWindowHandle())) { f.davanti = true; return; } // da qui ci pensa «blur»
+  else if (n > 3) { alza(f); return bada(f, era); }
+  f.focus(); setTimeout(porta, n ? 40 : 15, f, n + 1, era);
+}
+// Foto visibile ma con il fuoco ancora al gioco: «blur» non arriva mai, quindi si guarda qui se si passa a un'altra finestra.
+function bada(f, era, via = 0) {
+  if (foglio !== f || f.isDestroyed()) return;
+  const ora = WIN.fronte();
+  if (WIN.davanti(f.getNativeWindowHandle())) { f.davanti = true; return; } // ci ha cliccato sopra
+  via = ora && ora !== era ? via + 1 : 0; if (via > 1) return chiudiSopra();
+  setTimeout(bada, 80, f, era, via);
+}
+// Fuoco perso: si è cambiata finestra e la foto si chiude. Ma se appena comparsa se lo riprende il gioco, resta visibile senza fuoco.
+function perso(f) {
+  if (foglio !== f || !f.davanti || PROVA) return;
+  if (Date.now() - f.mostrata > 1000) return chiudiSopra();
+  f.davanti = false; setTimeout(() => { if (foglio !== f || f.isDestroyed()) return; if (!gioco()) return chiudiSopra(); alza(f); bada(f, WIN.fronte()); }, 30);
 }
 // Finestra mai mostrata: resta nascosta, buona per la prossima volta.
 function ricicla(f) { foglio = null; Object.assign(f, { esito: null, scatto: null, pronta: false, attesa: false }); if (scorta && !scorta.isDestroyed()) f.destroy(); else scorta = f; }
