@@ -189,7 +189,8 @@ function avvisa(t) { cartello = t; clearTimeout(avvisa.t); avvisa.t = setTimeout
 function sorveglia() {
   const serve = vivo() && (acceso || cassaViva), g = (serve || cartello) ? gioco() : null;
   if (serve && !guardia) guardia = setInterval(sorveglia, 100); else if (!serve && !cartello && guardia) { clearInterval(guardia); guardia = null; }
-  if (g) { const p = JSON.stringify(g.r); if (p !== dove) { dove = p; preparaVelo(); velo.setBounds(screen.screenToDipRect(null, g.r)); } }
+  // Si controlla ogni volta la misura vera: Windows accorcia la finestra appena creata per far posto alla barra, e i riquadri verrebbero schiacciati.
+  if (g) { preparaVelo(); const p = JSON.stringify(g.r), q = screen.screenToDipRect(null, g.r), b = velo.getBounds(); if (p !== dove || ['x', 'y', 'width', 'height'].some((k) => Math.abs(q[k] - b[k]) > 1)) { dove = p; velo.setBounds(q); } }
   // Il puntatore finisce nell'immagine e copre un pezzo di casella: chi legge deve sapere dov'è.
   if (g && serve) { const m = screen.dipToScreenPoint(screen.getCursorScreenPoint()), p = `${m.x},${m.y}`; if (p !== sorveglia.mouse) { sorveglia.mouse = p; manda('mouse', { x: (m.x - g.r.x) / g.r.width, y: (m.y - g.r.y) / g.r.height }); } }
   const nuova = g ? g.id : null, guarda = serve ? nuova : null;
